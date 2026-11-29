@@ -1,9 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  TrendingUp, ArrowUpRight, ArrowDownLeft, 
-  PieChart, Bell, Menu, Wallet,
-  Coffee, Package, Tag, Users, ChevronRight, Sparkles 
+import {
+  TrendingUp,
+  ArrowUpRight,
+  ArrowDownLeft,
+  PieChart,
+  Bell,
+  Menu,
+  Wallet,
+  Coffee,
+  Package,
+  Tag,
+  Users,
+  ChevronRight,
+  Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -14,10 +25,9 @@ export default function OwnerDashboard() {
   const [loading, setLoading] = useState(true);
   const [notificationStatus, setNotificationStatus] = useState('default');
 
-  // State Profil Owner & Statistik
   const [ownerProfile, setOwnerProfile] = useState({
-    name: 'Memuat...', // Nilai awal sebelum data ditarik
-    initials: '...'
+    name: localStorage.getItem('nama_lengkap') || 'Memuat...',
+    initials: 'OW',
   });
 
   const [dashboardData, setDashboardData] = useState({
@@ -35,11 +45,34 @@ export default function OwnerDashboard() {
       { label: 'Bahan Baku', pct: '25%', color: 'bg-amber-600', textCol: 'text-amber-600' },
       { label: 'Sewa Tempat', pct: '15%', color: 'bg-teal-500', textCol: 'text-teal-600' },
       { label: 'Lainnya', pct: '15%', color: 'bg-slate-300', textCol: 'text-slate-500' },
-    ]
+    ],
   });
 
-  const getOwnerId = () => {
-    return localStorage.getItem('owner_id') || 'toko_123';
+  const getActiveOwnerId = async () => {
+    const localId = localStorage.getItem('owner_id');
+    if (localId && localId.trim() !== '') return localId;
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user) {
+      const metaOwner = session.user.user_metadata?.owner_id;
+      if (metaOwner) {
+        localStorage.setItem('owner_id', metaOwner);
+        return metaOwner;
+      }
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('owner_id')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      if (prof?.owner_id) {
+        localStorage.setItem('owner_id', prof.owner_id);
+        return prof.owner_id;
+      }
+    }
+    return 'toko_123';
   };
 
   const getInitials = (name) => {
@@ -63,7 +96,7 @@ export default function OwnerDashboard() {
       if (permission === 'granted') {
         new Notification('Notifikasi Outlet Diaktifkan', {
           body: 'Notifikasi transaksi real-time aktif.',
-          icon: '/favicon.ico'
+          icon: '/favicon.ico',
         });
       }
     } catch (err) {
@@ -71,142 +104,125 @@ export default function OwnerDashboard() {
     }
   };
 
-  // 1. ISOLASI FUNGSI PROFIL: Penarik Nama Asli dari Supabase
-  useEffect(() => {
-    const fetchProfileData = async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        const currentOwnerId = getOwnerId();
-        let fetchedName = '';
+  const loadDashboardAll = async () => {
+    setLoading(true);
+    try {
+      const currentOwnerId = await getActiveOwnerId();
+      let fetchedName = localStorage.getItem('nama_lengkap') || '';
 
-        // Skema A: Tarik berdasarkan User ID yang sedang login
-        if (session && session.user) {
-          const { data: profileById } = await supabase
-            .from('profiles')
-            .select('full_name')
-            .eq('id', session.user.id)
-            .maybeSingle();
-            
-          if (profileById && profileById.full_name) fetchedName = profileById.full_name;
-          else if (session.user.user_metadata?.full_name) fetchedName = session.user.user_metadata.full_name;
-        }
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
-        // Skema B: Fallback (Jika tes lokal tanpa login, cari profil pertama/berdasarkan owner_id)
-        if (!fetchedName) {
-          const { data: profileByOwnerId } = await supabase
-            .from('profiles')
-            .select('full_name')
-            .eq('owner_id', currentOwnerId)
-            .limit(1)
-            .maybeSingle();
-            
-          if (profileByOwnerId && profileByOwnerId.full_name) {
-            fetchedName = profileByOwnerId.full_name;
-          } else {
-            // Skema C Brutal: Tarik nama profil apapun di database sebagai bukti koneksi sukses
-            const { data: anyProfile } = await supabase.from('profiles').select('full_name').limit(1).maybeSingle();
-            if (anyProfile && anyProfile.full_name) fetchedName = anyProfile.full_name;
-          }
-        }
+      if (session?.user) {
+        const { data: profileById } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', session.user.id)
+          .maybeSingle();
 
-        // Simpan ke state agar layar menampilkan "Halo, Berfikir Logika"
-        if (fetchedName) {
-          setOwnerProfile({
-            name: fetchedName,
-            initials: getInitials(fetchedName)
-          });
-        } else {
-          setOwnerProfile({ name: 'Owner Outlet', initials: 'OW' });
-        }
-      } catch (err) {
-        console.error('Error saat menarik data profil:', err);
+        fetchedName = profileById?.full_name || session.user.user_metadata?.full_name || fetchedName;
       }
-    };
-    fetchProfileData();
-  }, []);
 
-  // 2. ISOLASI FUNGSI DASHBOARD: Supaya error transaksi tidak menghalangi profil
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      try {
-        const currentOwnerId = getOwnerId();
+      if (!fetchedName) {
+        const { data: profileByOwnerId } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('owner_id', currentOwnerId)
+          .eq('role', 'owner')
+          .limit(1)
+          .maybeSingle();
 
-        // Ambil Transaksi
-        const { data: txs, error: txError } = await supabase
-          .from('transactions')
-          .select('total_amount, total_pay, type')
-          .eq('owner_id', currentOwnerId);
-
-        if (txError) console.warn('Transaksi belum tersedia / error:', txError.message);
-
-        let totalOmzet = 0;
-        let totalKeluar = 0;
-        let countTrx = 0;
-
-        if (txs && txs.length > 0) {
-          countTrx = txs.length;
-          txs.forEach((curr) => {
-            const amount = Number(curr.total_pay || curr.total_amount) || 0;
-            const type = curr.type || 'Masuk';
-            if (type === 'Masuk') totalOmzet += amount;
-            else if (type === 'Keluar') totalKeluar += amount;
-          });
-        }
-
-        // Ambil hitungan tabel lain secara paralel agar cepat
-        const [
-          { count: prodCount },
-          { count: bahanCount },
-          { count: diskonCount },
-          { count: stafCount }
-        ] = await Promise.all([
-          supabase.from('products').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
-          supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
-          supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
-          supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId)
-        ]);
-
-        const calculatedPengeluaran = totalKeluar > 0 ? totalKeluar : (totalOmzet * 0.40);
-        const netSaldo = totalOmzet - calculatedPengeluaran;
-
-        setDashboardData({
-          omzet: totalOmzet,
-          pemasukan: totalOmzet,
-          pengeluaran: calculatedPengeluaran,
-          saldo: netSaldo,
-          totalProduk: prodCount || 0,
-          totalBahan: bahanCount || 0,
-          totalDiskon: diskonCount || 0,
-          totalStaf: stafCount || 0,
-          totalTransaksi: countTrx,
-          breakdown: [
-            { label: 'Gaji Staff', pct: '45%', color: 'bg-[#01a684]', textCol: 'text-[#01a684]' },
-            { label: 'Bahan Baku', pct: '25%', color: 'bg-amber-600', textCol: 'text-amber-600' },
-            { label: 'Sewa Tempat', pct: '15%', color: 'bg-teal-500', textCol: 'text-teal-600' },
-            { label: 'Lainnya', pct: '15%', color: 'bg-slate-300', textCol: 'text-slate-500' },
-          ]
-        });
-      } catch (err) {
-        console.error('Gagal mengambil data dashboard:', err.message);
-      } finally {
-        setLoading(false);
+        fetchedName = profileByOwnerId?.full_name || 'Owner Outlet';
       }
-    };
 
-    fetchDashboardData();
+      setOwnerProfile({
+        name: fetchedName,
+        initials: getInitials(fetchedName),
+      });
+
+      const now = new Date();
+      let txQuery = supabase
+        .from('transactions')
+        .select('total_amount, total_pay, type, created_at')
+        .eq('owner_id', currentOwnerId);
+
+      if (activeFilter === 'Minggu') {
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        txQuery = txQuery.gte('created_at', weekAgo);
+      } else if (activeFilter === 'Bulan') {
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfMonth);
+      } else if (activeFilter === 'Tahun') {
+        const startOfYear = new Date(now.getFullYear(), 0, 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfYear);
+      }
+
+      const [
+        { data: txs },
+        { count: prodCount },
+        { count: bahanCount },
+        { count: diskonCount },
+        { count: stafCount },
+      ] = await Promise.all([
+        txQuery,
+        supabase.from('products').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+      ]);
+
+      let totalOmzet = 0;
+      let totalKeluar = 0;
+      let countTrx = 0;
+
+      (txs || []).forEach((curr) => {
+        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const type = curr.type || 'Masuk';
+        if (type === 'Masuk') {
+          totalOmzet += amount;
+          countTrx++;
+        } else if (type === 'Keluar') {
+          totalKeluar += amount;
+        }
+      });
+
+      const netSaldo = totalOmzet - totalKeluar;
+
+      setDashboardData((prev) => ({
+        ...prev,
+        omzet: totalOmzet,
+        pemasukan: totalOmzet,
+        pengeluaran: totalKeluar,
+        saldo: netSaldo,
+        totalProduk: prodCount || 0,
+        totalBahan: bahanCount || 0,
+        totalDiskon: diskonCount || 0,
+        totalStaf: stafCount || 0,
+        totalTransaksi: countTrx,
+      }));
+    } catch (err) {
+      console.error('Gagal mengambil data dashboard:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDashboardAll();
   }, [activeFilter]);
 
   const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
-      
-      {/* HEADER DENGAN SAPAAN DINAMIS "Halo, [full_name]" */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
           <div className="flex items-center gap-2.5">
-            <button className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-[#181b2b] hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer border-0 bg-transparent">
+            <button
+              type="button"
+              className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-[#181b2b] hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer border-0 bg-transparent"
+            >
               <Menu size={18} />
             </button>
             <div className="flex items-center gap-2">
@@ -214,35 +230,42 @@ export default function OwnerDashboard() {
                 {ownerProfile.initials}
               </div>
               <div>
-                <h1 className="text-[11px] lg:text-xs font-bold text-[#181b2b] leading-tight">Halo, {ownerProfile.name}</h1>
-                <p className="text-[8px] lg:text-[9px] text-[#86899B] font-medium">
-                  Owner Outlet
-                </p>
+                <h1 className="text-[11px] lg:text-xs font-bold text-[#181b2b] leading-tight">
+                  Halo, {ownerProfile.name}
+                </h1>
+                <p className="text-[8px] lg:text-[9px] text-[#86899B] font-medium">Owner Outlet</p>
               </div>
             </div>
           </div>
 
-          <button 
-            onClick={handleRequestNotificationPermission}
-            className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer relative border-0 ${
-              notificationStatus === 'granted' ? 'bg-emerald-50 text-[#01a684]' : 'bg-white hover:bg-slate-100 text-[#181b2b]'
-            }`}
-            title="Aktifkan Notifikasi Perangkat"
-          >
-            <Bell size={16} />
-            {notificationStatus !== 'granted' && (
-              <span className="w-2 h-2 rounded-full bg-amber-500 absolute top-1.5 right-1.5 border-2 border-[#F1F2F6]" />
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadDashboardAll}
+              className="w-9 h-9 flex items-center justify-center rounded-full bg-white hover:bg-slate-100 text-[#01a684] transition-colors cursor-pointer border-0"
+              title="Refresh Data"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestNotificationPermission}
+              className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer relative border-0 ${
+                notificationStatus === 'granted' ? 'bg-emerald-50 text-[#01a684]' : 'bg-white hover:bg-slate-100 text-[#181b2b]'
+              }`}
+              title="Aktifkan Notifikasi Perangkat"
+            >
+              <Bell size={16} />
+              {notificationStatus !== 'granted' && (
+                <span className="w-2 h-2 rounded-full bg-amber-500 absolute top-1.5 right-1.5 border-2 border-[#F1F2F6]" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* KONTEN UTAMA */}
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
-
-        {/* KOLOM KIRI */}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
-
           <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-6 border border-white/90 shadow-xs relative overflow-hidden">
             <div className="flex justify-between items-start mb-1">
               <div>
@@ -268,8 +291,17 @@ export default function OwnerDashboard() {
                     <stop offset="100%" stopColor="#01a684" stopOpacity="0.0" />
                   </linearGradient>
                 </defs>
-                <path d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10 L 300 100 L 0 100 Z" fill="url(#chartGradient)" />
-                <path d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10" fill="none" stroke="#01a684" strokeWidth="3" strokeLinecap="round" />
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10 L 300 100 L 0 100 Z"
+                  fill="url(#chartGradient)"
+                />
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10"
+                  fill="none"
+                  stroke="#01a684"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
               </svg>
             </div>
           </div>
@@ -278,11 +310,12 @@ export default function OwnerDashboard() {
             {['Minggu', 'Bulan', 'Tahun'].map((tab) => (
               <button
                 key={tab}
+                type="button"
                 onClick={() => setActiveFilter(tab)}
-                className={`flex-1 py-2 rounded-xl text-[11px] lg:text-xs transition-all duration-200 cursor-pointer text-center ${
+                className={`flex-1 py-2 rounded-xl text-[11px] lg:text-xs transition-all duration-200 cursor-pointer text-center border-0 ${
                   activeFilter === tab
                     ? 'bg-[#181b2b] text-white font-bold shadow-xs scale-[1.01]'
-                    : 'text-[#86899B] font-medium hover:text-[#181b2b]'
+                    : 'text-[#86899B] font-medium hover:text-[#181b2b] bg-transparent'
                 }`}
               >
                 {tab}
@@ -319,18 +352,13 @@ export default function OwnerDashboard() {
                 <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
                 </div>
-                <span className="text-[9px] text-slate-500 font-medium block mt-1">
-                  Estimasi Operasional
-                </span>
+                <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
               </div>
             </div>
           </div>
-
         </div>
 
-        {/* KOLOM KANAN */}
         <div className="lg:col-span-5 flex flex-col gap-3 lg:gap-5 w-full">
-
           <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-6 shadow-md relative overflow-hidden flex items-center">
             <div className="relative z-10 w-full flex justify-between items-start">
               <div>
@@ -355,7 +383,7 @@ export default function OwnerDashboard() {
             </h3>
 
             <div className="grid grid-cols-2 gap-2">
-              <div 
+              <div
                 onClick={() => navigate('/owner/produk')}
                 className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
               >
@@ -371,7 +399,7 @@ export default function OwnerDashboard() {
                 <ChevronRight size={14} className="text-slate-400" />
               </div>
 
-              <div 
+              <div
                 onClick={() => navigate('/owner/bahan')}
                 className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
               >
@@ -387,7 +415,7 @@ export default function OwnerDashboard() {
                 <ChevronRight size={14} className="text-slate-400" />
               </div>
 
-              <div 
+              <div
                 onClick={() => navigate('/owner/diskon')}
                 className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
               >
@@ -403,7 +431,7 @@ export default function OwnerDashboard() {
                 <ChevronRight size={14} className="text-slate-400" />
               </div>
 
-              <div 
+              <div
                 onClick={() => navigate('/owner/staf')}
                 className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
               >
@@ -434,14 +462,48 @@ export default function OwnerDashboard() {
             <div className="flex items-center gap-3">
               <div className="relative w-24 h-24 lg:w-28 lg:h-28 shrink-0 flex items-center justify-center">
                 <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
-                  <path className="text-slate-100" strokeWidth="4.5" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-[#01a684]" strokeDasharray="45, 100" strokeWidth="4.5" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-amber-600" strokeDasharray="25, 100" strokeDashoffset="-45" strokeWidth="4.5" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                  <path className="text-teal-500" strokeDasharray="15, 100" strokeDashoffset="-70" strokeWidth="4.5" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                  <path
+                    className="text-slate-100"
+                    strokeWidth="4.5"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-[#01a684]"
+                    strokeDasharray="45, 100"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-amber-600"
+                    strokeDasharray="25, 100"
+                    strokeDashoffset="-45"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-teal-500"
+                    strokeDasharray="15, 100"
+                    strokeDashoffset="-70"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-1">
                   <span className="text-[7px] font-bold text-[#86899B] uppercase">Total</span>
-                  <span className="text-[9px] font-black text-[#181b2b] leading-tight">Rp {formatRp(dashboardData.pengeluaran)}</span>
+                  <span className="text-[9px] font-black text-[#181b2b] leading-tight">
+                    Rp {formatRp(dashboardData.pengeluaran)}
+                  </span>
                 </div>
               </div>
 
@@ -458,13 +520,10 @@ export default function OwnerDashboard() {
               </div>
             </div>
           </div>
-
         </div>
-
       </main>
 
       <OwnerBottomNav />
-
     </div>
   );
 }
