@@ -2,6 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
+// Helper konversi satuan resep (Gram/ml) ke satuan gudang (kg/Liter)
+const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
+  const q = parseFloat(qty) || 0;
+  const rUnit = (recipeUnit || '').toLowerCase();
+  const wUnit = (warehouseUnit || '').toLowerCase();
+
+  if (rUnit === wUnit) return q;
+  if (rUnit === 'gram' && wUnit === 'kg') return q / 1000;
+  if (rUnit === 'kg' && wUnit === 'gram') return q * 1000;
+  if (rUnit === 'ml' && wUnit === 'liter') return q / 1000;
+  if (rUnit === 'liter' && wUnit === 'ml') return q * 1000;
+  return q;
+};
+
 export default function CashierPesanan() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -62,7 +76,6 @@ export default function CashierPesanan() {
         if (!currentOwnerId) currentOwnerId = 'toko_123';
         setOwnerId(currentOwnerId);
 
-        // Ambil pengaturan toko & pajak dari Owner
         const [{ data: settingsData }, { data: taxData }] = await Promise.all([
           supabase.from('store_settings').select('*').eq('owner_id', currentOwnerId).maybeSingle(),
           supabase.from('store_tax_settings').select('*').eq('owner_id', currentOwnerId).maybeSingle(),
@@ -89,7 +102,6 @@ export default function CashierPesanan() {
           setPaymentMethod(enabledMethods[0]);
         }
 
-        // Ambil nama kasir
         let currentCashier = localStorage.getItem('nama_lengkap') || '';
         if (session?.user) {
           const { data: profileData } = await supabase
@@ -108,7 +120,6 @@ export default function CashierPesanan() {
         }
         setCashierName(currentCashier);
 
-        // Ambil member & diskon aktif
         const [{ data: memberData }, { data: discountData }] = await Promise.all([
           supabase.from('members').select('*').eq('owner_id', currentOwnerId),
           supabase.from('discounts').select('*').eq('owner_id', currentOwnerId).eq('status', 'aktif'),
@@ -124,70 +135,77 @@ export default function CashierPesanan() {
     fetchSessionDataAndConfig();
   }, []);
 
+  // Pemotongan stok produk manual & bahan baku resep (dengan konversi Gram->kg & ml->Liter)
   const deductStockDirectly = async (activeOwnerId, cartItems) => {
-    const [{ data: prodRows }, { data: ingRows }] = await Promise.all([
-      supabase.from('products').select('*').eq('owner_id', activeOwnerId),
-      supabase.from('ingredients').select('*').eq('owner_id', activeOwnerId),
-    ]);
+    try {
+      const [{ data: prodRows }, { data: ingRows }] = await Promise.all([
+        supabase.from('products').select('*').eq('owner_id', activeOwnerId),
+        supabase.from('ingredients').select('*').eq('owner_id', activeOwnerId),
+      ]);
 
-    const productMap = new Map((prodRows || []).map((p) => [String(p.id), p]));
-    const ingredientMap = new Map((ingRows || []).map((i) => [String(i.id), i]));
-    const ingredientDeductions = new Map();
+      const productMap = new Map((prodRows || []).map((p) => [String(p.id), p]));
+      const ingredientMap = new Map((ingRows || []).map((i) => [String(i.id), i]));
+      const ingredientDeductions = new Map();
 
-    for (const item of cartItems) {
-      const qty = Number(item.qty || 1);
-      const dbProd = productMap.get(String(item.id));
-      if (!dbProd) continue;
+      for (const item of cartItems) {
+        const qty = Number(item.qty || 1);
+        const dbProd = productMap.get(String(item.id));
+        if (!dbProd) continue;
 
-      const currentSold = Number(dbProd.terjual || 0);
-      await supabase.from('products').update({ terjual: currentSold + qty }).eq('id', dbProd.id);
+        const tipeStok = dbProd.tipe_stok || 'manual';
+        if (tipeStok === 'manual') {
+          const currentManual = Number(dbProd.stok_manual ?? dbProd.stok ?? dbProd.stock ?? 0);
+          await supabase
+            .from('products')
+            .update({ stok_manual: Math.max(0, currentManual - qty) })
+            .eq('id', dbProd.id);
+        } else {
+          let rawVariants = dbProd.varian || [];
+          if (typeof rawVariants === 'string') {
+            try { rawVariants = JSON.parse(rawVariants); } catch { rawVariants = []; }
+          }
+          const matchedVariant = Array.isArray(rawVariants)
+            ? rawVariants.find((v) => (v.nama || v.name) === item.selectedVariant)
+            : null;
 
-      const tipeStok = dbProd.tipe_stok || 'manual';
-      if (tipeStok === 'manual') {
-        const currentManual = Number(dbProd.stok_manual ?? dbProd.stok ?? dbProd.stock ?? 0);
-        await supabase
-          .from('products')
-          .update({ stok_manual: Math.max(0, currentManual - qty) })
-          .eq('id', dbProd.id);
-      } else {
-        let rawVariants = dbProd.varian || [];
-        if (typeof rawVariants === 'string') {
-          try { rawVariants = JSON.parse(rawVariants); } catch { rawVariants = []; }
-        }
-        const matchedVariant = Array.isArray(rawVariants)
-          ? rawVariants.find((v) => (v.nama || v.name) === item.selectedVariant)
-          : null;
+          let rawRecipe = dbProd.resep || [];
+          if (typeof rawRecipe === 'string') {
+            try { rawRecipe = JSON.parse(rawRecipe); } catch { rawRecipe = []; }
+          }
 
-        let rawRecipe = dbProd.resep || [];
-        if (typeof rawRecipe === 'string') {
-          try { rawRecipe = JSON.parse(rawRecipe); } catch { rawRecipe = []; }
-        }
+          const activeRecipe =
+            matchedVariant && Array.isArray(matchedVariant.resepVarian) && matchedVariant.resepVarian.length > 0
+              ? matchedVariant.resepVarian
+              : Array.isArray(rawRecipe)
+              ? rawRecipe
+              : [];
 
-        const activeRecipe =
-          matchedVariant && Array.isArray(matchedVariant.resepVarian) && matchedVariant.resepVarian.length > 0
-            ? matchedVariant.resepVarian
-            : Array.isArray(rawRecipe)
-            ? rawRecipe
-            : [];
+          for (const r of activeRecipe) {
+            const bId = String(r.bahanId || r.bahan_id || '');
+            const dbIng = ingredientMap.get(bId);
+            if (!dbIng) continue;
 
-        for (const r of activeRecipe) {
-          const bId = String(r.bahanId || r.bahan_id || '');
-          const rQty = Number(r.qty || 0) * qty;
-          if (bId && rQty > 0) {
-            ingredientDeductions.set(bId, (ingredientDeductions.get(bId) || 0) + rQty);
+            const convertedPerUnit = convertToWarehouseUnit(r.qty, r.satuan, dbIng.satuan);
+            const totalDeduct = convertedPerUnit * qty;
+            if (totalDeduct > 0) {
+              ingredientDeductions.set(bId, (ingredientDeductions.get(bId) || 0) + totalDeduct);
+            }
           }
         }
       }
-    }
 
-    for (const [bId, totalUsed] of ingredientDeductions.entries()) {
-      const dbIng = ingredientMap.get(bId);
-      if (!dbIng) continue;
-      const currentStock = Number(dbIng.stok ?? dbIng.stock ?? 0);
-      await supabase
-        .from('ingredients')
-        .update({ stok: Math.max(0, currentStock - totalUsed) })
-        .eq('id', dbIng.id);
+      for (const [bId, totalUsed] of ingredientDeductions.entries()) {
+        const dbIng = ingredientMap.get(bId);
+        if (!dbIng) continue;
+        const currentStock = Number(dbIng.stok ?? dbIng.stock ?? 0);
+        const nextStock = Number(Math.max(0, currentStock - totalUsed).toFixed(4));
+        await supabase
+          .from('ingredients')
+          .update({ stok: nextStock })
+          .eq('id', dbIng.id);
+      }
+    } catch (stockErr) {
+      console.warn('Peringatan saat memotong stok:', stockErr.message);
     }
   };
 
@@ -279,6 +297,7 @@ export default function CashierPesanan() {
 
     setLoadingCheckout(true);
     try {
+      // Hanya kirim kolom yang pasti ada di skema tabel transactions Supabase
       const { data: insertedTx, error: txError } = await supabase
         .from('transactions')
         .insert([
@@ -286,8 +305,6 @@ export default function CashierPesanan() {
             owner_id: ownerId,
             invoice_no: invoiceNo,
             cashier_name: cashierName,
-            actor_name: cashierName,
-            role: 'kasir',
             member_name: selectedMember ? selectedMember.nama : 'Umum',
             order_type: orderType,
             table_no: tableNo || '-',
@@ -296,11 +313,9 @@ export default function CashierPesanan() {
             tax,
             discount: calculatedDiscount,
             total_pay: totalPay,
-            total_amount: totalPay,
             amount_paid: paymentMethod === 'Cash' ? amountPaid : totalPay,
             change_amount: paymentMethod === 'Cash' ? changeAmount : 0,
             staff_helper: staffHelper || '-',
-            helper_name: staffHelper || '-',
             type: 'Masuk',
             created_at: new Date().toISOString(),
           },
@@ -310,18 +325,24 @@ export default function CashierPesanan() {
 
       if (txError) throw txError;
 
+      // Simpan detail item transaksi secara aman (tidak menggagalkan transaksi jika tabel belum dibuat)
       if (insertedTx?.id) {
-        const itemsPayload = cart.map((item) => ({
-          transaction_id: insertedTx.id,
-          owner_id: ownerId,
-          product_name: item.cartItemName || item.name,
-          quantity: Number(item.qty || 1),
-          price: Number(item.price || 0),
-          hpp: Number(item.hpp || 0),
-        }));
-        await supabase.from('transaction_items').insert(itemsPayload);
+        try {
+          const itemsPayload = cart.map((item) => ({
+            transaction_id: insertedTx.id,
+            owner_id: ownerId,
+            product_name: item.cartItemName || item.name,
+            quantity: Number(item.qty || 1),
+            price: Number(item.price || 0),
+            hpp: Number(item.hpp || 0),
+          }));
+          await supabase.from('transaction_items').insert(itemsPayload);
+        } catch (itemErr) {
+          console.warn('Info transaction_items:', itemErr.message);
+        }
       }
 
+      // Potong stok produk manual / bahan baku resep otomatis
       await deductStockDirectly(ownerId, cart);
 
       setIsProcessModalOpen(true);

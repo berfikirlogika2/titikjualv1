@@ -4,6 +4,14 @@ import { Search, ChevronUp, ChevronDown, ShoppingBag, Menu, Edit3, Settings, Ref
 import { supabase } from '../supabaseClient';
 import CashierBottomNav from './CashierBottomNav';
 
+// Helper: Inisial 2 huruf dari nama produk (Cth: "Kopi Gula Aren" -> "KG")
+const getProductInitials = (name) => {
+  if (!name) return 'PR';
+  const words = name.trim().split(/\s+/);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
+};
+
 export default function CashierDashboard() {
   const navigate = useNavigate();
 
@@ -63,7 +71,10 @@ export default function CashierDashboard() {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
       if (metaOwner) {
@@ -75,6 +86,7 @@ export default function CashierDashboard() {
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
+
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -91,7 +103,9 @@ export default function CashierDashboard() {
 
       // Ambil nama kasir aktif
       let currentCashierName = localStorage.getItem('nama_lengkap') || '';
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
 
       if (session?.user) {
         const { data: profileData } = await supabase
@@ -163,11 +177,8 @@ export default function CashierDashboard() {
           hpp: Number(item.hpp ?? 0),
           price: basePrice,
           variants,
-          image:
-            item.image_url ||
-            item.foto ||
-            item.image ||
-            'https://images.unsplash.com/photo-1541167760496-1628856ab772?w=300',
+          // Tanpa foto cup kopi default; pakai null agar fallback ke inisial nama produk
+          image: item.image_url || item.foto || item.image || null,
         };
       });
 
@@ -298,6 +309,7 @@ export default function CashierDashboard() {
               {variantModalProduct.variants.map((v, idx) => (
                 <button
                   key={v.id || idx}
+                  type="button"
                   onClick={() => addToCartDirect(variantModalProduct, v.price, v.name, v.hpp)}
                   className="w-full p-3 bg-gray-50 hover:bg-emerald-50 border border-gray-200 hover:border-[#01A684] rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer active:scale-95"
                 >
@@ -308,6 +320,7 @@ export default function CashierDashboard() {
             </div>
 
             <button
+              type="button"
               onClick={() => setVariantModalProduct(null)}
               className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 py-2.5 rounded-xl text-xs font-bold cursor-pointer border-0 transition-colors"
             >
@@ -327,6 +340,7 @@ export default function CashierDashboard() {
               {editingCartItem.variants.map((v, idx) => (
                 <button
                   key={v.id || idx}
+                  type="button"
                   onClick={() => handleUpdateCartItemVariant(editingCartItem.cartId, v.name, v.price, v.hpp)}
                   className={`w-full p-3 border rounded-xl flex items-center justify-between text-xs font-bold transition-all cursor-pointer active:scale-95 ${
                     editingCartItem.selectedVariant === v.name
@@ -341,6 +355,7 @@ export default function CashierDashboard() {
             </div>
 
             <button
+              type="button"
               onClick={() => setEditingCartItem(null)}
               className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 py-2.5 rounded-xl text-xs font-bold cursor-pointer border-0 transition-colors"
             >
@@ -366,6 +381,7 @@ export default function CashierDashboard() {
 
           <div className="flex items-center gap-2" ref={profileMenuRef}>
             <button
+              type="button"
               onClick={() => syncCashierData(true)}
               className="w-10 h-10 rounded-xl bg-white border border-gray-200 shadow-sm cursor-pointer flex items-center justify-center text-gray-700 hover:border-[#01A684] transition-all"
               title="Refresh Katalog"
@@ -375,6 +391,7 @@ export default function CashierDashboard() {
 
             <div className="relative">
               <button
+                type="button"
                 onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
                 className="w-10 h-10 rounded-xl bg-white border border-gray-200 shadow-sm cursor-pointer flex items-center justify-center text-gray-700 hover:border-[#01A684] transition-all"
                 title="Menu Opsi"
@@ -389,6 +406,7 @@ export default function CashierDashboard() {
                     <p className="text-[10px] text-gray-400">Akses Kasir</p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => {
                       setIsProfileMenuOpen(false);
                       navigate('/kasir/pengaturan');
@@ -419,6 +437,7 @@ export default function CashierDashboard() {
           {categories.map((cat) => (
             <button
               key={cat}
+              type="button"
               onClick={() => setSelectedCategory(cat)}
               className={`px-4 py-1.5 rounded-full text-xs font-semibold shrink-0 cursor-pointer border-0 ${
                 selectedCategory === cat ? 'bg-[#01A684] text-white shadow-sm' : 'bg-white text-gray-500 border border-gray-200'
@@ -456,12 +475,19 @@ export default function CashierDashboard() {
                   className="bg-white rounded-2xl p-2.5 border border-gray-100 shadow-xs flex flex-col justify-between cursor-pointer hover:border-[#01A684] active:scale-[0.98] transition-transform duration-150 group"
                 >
                   <div>
-                    <div className="w-full h-24 rounded-xl overflow-hidden mb-2 bg-gray-100">
-                      <img
-                        src={p.image}
-                        alt={p.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
+                    {/* Visual Produk: Foto jika tersedia, atau Inisial Nama Produk */}
+                    <div className="w-full h-24 rounded-xl overflow-hidden mb-2 bg-emerald-50 border border-emerald-100/80 flex items-center justify-center">
+                      {p.image ? (
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <span className="text-2xl font-black tracking-tight text-[#01A684] select-none group-hover:scale-110 transition-transform duration-200">
+                          {getProductInitials(p.name)}
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-xs font-semibold text-[#1A1A1A] line-clamp-2 leading-tight mb-1">{p.name}</h3>
                     {p.stockType === 'manual' && (
@@ -494,7 +520,10 @@ export default function CashierDashboard() {
               <p className="text-sm font-extrabold text-[#01A684]">Rp {formatRp(subtotal)}</p>
             </div>
           </div>
-          <button className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-white cursor-pointer border-0">
+          <button
+            type="button"
+            className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-white cursor-pointer border-0"
+          >
             {isDrawerOpen ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
           </button>
         </div>
@@ -508,6 +537,7 @@ export default function CashierDashboard() {
                     <p className="font-semibold">{item.cartItemName}</p>
                     {item.variants && item.variants.length > 0 && (
                       <button
+                        type="button"
                         onClick={() => setEditingCartItem(item)}
                         className="text-[#01A684] hover:underline text-[10px] flex items-center gap-0.5 bg-white/10 px-1.5 py-0.5 rounded cursor-pointer border-0"
                         title="Ubah Varian"
@@ -522,6 +552,7 @@ export default function CashierDashboard() {
                 </div>
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
                     onClick={() => updateQty(item.cartId, -1)}
                     className="w-6 h-6 bg-white/10 rounded-md text-white border-0 cursor-pointer"
                   >
@@ -529,6 +560,7 @@ export default function CashierDashboard() {
                   </button>
                   <span>{item.qty}</span>
                   <button
+                    type="button"
                     onClick={() => updateQty(item.cartId, 1)}
                     className="w-6 h-6 bg-white/10 rounded-md text-white border-0 cursor-pointer"
                   >
@@ -539,6 +571,7 @@ export default function CashierDashboard() {
             ))}
             {cart.length > 0 && (
               <button
+                type="button"
                 onClick={handleProceedToCheckout}
                 className="w-full bg-[#01A684] text-white py-2.5 rounded-xl text-xs font-bold mt-2 cursor-pointer border-0"
               >
@@ -565,6 +598,7 @@ export default function CashierDashboard() {
                     <p className="text-xs font-bold text-[#1A1A1A] line-clamp-1">{item.cartItemName}</p>
                     {item.variants && item.variants.length > 0 && (
                       <button
+                        type="button"
                         onClick={() => setEditingCartItem(item)}
                         className="text-[#01A684] hover:underline text-[10px] font-semibold flex items-center gap-1 bg-emerald-50 px-1.5 py-0.5 rounded-md mt-0.5 cursor-pointer border-0"
                       >
@@ -577,6 +611,7 @@ export default function CashierDashboard() {
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => updateQty(item.cartId, -1)}
                       className="w-6 h-6 bg-gray-100 rounded-md text-xs border-0 cursor-pointer"
                     >
@@ -584,6 +619,7 @@ export default function CashierDashboard() {
                     </button>
                     <span className="text-xs font-bold w-4 text-center">{item.qty}</span>
                     <button
+                      type="button"
                       onClick={() => updateQty(item.cartId, 1)}
                       className="w-6 h-6 bg-gray-100 rounded-md text-xs border-0 cursor-pointer"
                     >
@@ -602,6 +638,7 @@ export default function CashierDashboard() {
             <span className="text-[#01A684]">Rp {formatRp(subtotal)}</span>
           </div>
           <button
+            type="button"
             disabled={cart.length === 0}
             onClick={handleProceedToCheckout}
             className={`w-full py-3 rounded-xl text-xs font-bold text-white border-0 cursor-pointer ${

@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
-// Fungsi helper hash password untuk mencocokkan saat login
+// Fungsi helper hash password SHA-256
 async function hashPassword(plainPassword) {
   const encoder = new TextEncoder();
   const data = encoder.encode(plainPassword);
   const hashBuffer = await crypto.subtle.digest('SHA-256', data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function LoginForm() {
@@ -28,14 +28,12 @@ function LoginForm() {
 
     setIsLoading(true);
     try {
-      // Hash password inputan user agar cocok dengan hash di database
       const hashedInputPassword = await hashPassword(password);
 
-      // Cek data di tabel profiles berdasarkan username dan password yang sudah di-hash
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
-        .eq('username', username)
+        .eq('username', username.trim())
         .eq('password', hashedInputPassword)
         .single();
 
@@ -43,31 +41,32 @@ function LoginForm() {
         throw new Error('Username atau kata sandi salah!');
       }
 
-      // Simpan sesi penting ke localStorage
-      localStorage.setItem('user_role', data.role); // 'owner', 'admin', 'kasir', 'staff'
+      // Simpan identitas sesi lengkap ke localStorage agar sinkron di Owner, Admin, & Kasir
+      localStorage.setItem('user_id', data.id);
+      localStorage.setItem('user_role', data.role || 'kasir');
       localStorage.setItem('username', data.username);
-      localStorage.setItem('nama_lengkap', data.full_name || data.nama || '');
-      
-      // Simpan owner_id berbasis teks
+      localStorage.setItem('nama_lengkap', data.full_name || data.nama || data.username);
+      if (data.email) localStorage.setItem('user_email', data.email);
+      if (data.phone) localStorage.setItem('user_phone', data.phone);
+
       if (data.owner_id) {
         localStorage.setItem('owner_id', data.owner_id);
       }
 
-      // PENGECEKAN ALUR BISNIS:
-      // Jika role-nya adalah 'owner' tetapi status langganannya belum aktif
+      // Pengecekan status langganan khusus Owner
       if (data.role === 'owner' && data.subscription_status !== 'active') {
         alert('Akun Anda belum memiliki langganan aktif. Silakan selesaikan pembayaran terlebih dahulu.');
         navigate('/register-payment');
         return;
       }
 
-      // Arahkan ke halaman berdasarkan role masing-masing secara bersih tanpa pop-up
+      // Arahkan sesuai role
       if (data.role === 'owner') {
         navigate('/owner-dashboard');
       } else if (data.role === 'admin') {
         navigate('/admin-dashboard');
       } else {
-        navigate('/kasir'); // Sesuai dengan rute App.jsx
+        navigate('/kasir');
       }
     } catch (err) {
       console.error('Gagal login:', err.message);
@@ -79,24 +78,23 @@ function LoginForm() {
 
   return (
     <div className="bg-[#01A684] text-slate-800 min-h-screen flex flex-col font-['Inter'] antialiased selection:bg-[#01A684] selection:text-white overflow-x-hidden">
-      
       {/* Top Section: Branding */}
       <header className="pt-8 pb-10 px-6 flex flex-col items-center text-center relative bg-[#01A684] text-white w-full">
         <div className="w-full flex items-center justify-between mb-4 max-w-md">
-          <button 
-            aria-label="Kembali" 
+          <button
+            aria-label="Kembali"
             onClick={() => navigate(-1)}
-            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center transition-all text-white backdrop-blur-sm cursor-pointer border-0" 
+            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center transition-all text-white backdrop-blur-sm cursor-pointer border-0"
             type="button"
           >
             <span className="material-symbols-outlined text-[20px]">arrow_back</span>
           </button>
-          
+
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase bg-black/20 text-emerald-100 backdrop-blur-md border border-white/10">
             <span className="w-1.5 h-1.5 rounded-full bg-[#5bdcb7] animate-pulse"></span>
             POS &amp; MANAJEMEN BISNIS • V2.4
           </span>
-          
+
           <div className="w-10"></div>
         </div>
 
@@ -120,8 +118,7 @@ function LoginForm() {
         </div>
 
         <form className="flex flex-col gap-4 w-full" onSubmit={handleSubmit}>
-          
-          {/* Input Username / Email */}
+          {/* Input Username */}
           <div className="flex flex-col gap-1.5 text-left">
             <label className="text-xs font-semibold text-slate-700 tracking-wide" htmlFor="username">
               Nama Pengguna / Username
@@ -130,13 +127,13 @@ function LoginForm() {
               <span className="material-symbols-outlined absolute left-3.5 text-slate-400 text-[20px] pointer-events-none">
                 alternate_email
               </span>
-              <input 
+              <input
                 id="username"
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Masukkan username..."
-                className="w-full pl-11 pr-4 py-3 bg-[#F1F2F6] border border-transparent rounded-xl text-sm text-slate-900 focus:bg-white focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 outline-none transition-all" 
+                className="w-full pl-11 pr-4 py-3 bg-[#F1F2F6] border border-transparent rounded-xl text-sm text-slate-900 focus:bg-white focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 outline-none transition-all"
                 required
               />
             </div>
@@ -148,8 +145,8 @@ function LoginForm() {
               <label className="text-xs font-semibold text-slate-700 tracking-wide" htmlFor="password">
                 Kata Sandi
               </label>
-              <a 
-                className="text-xs font-semibold text-[#01A684] hover:text-[#006b54] hover:underline transition-colors" 
+              <a
+                className="text-xs font-semibold text-[#01A684] hover:text-[#006b54] hover:underline transition-colors"
                 href="#lupa-sandi"
                 onClick={(e) => {
                   e.preventDefault();
@@ -163,18 +160,18 @@ function LoginForm() {
               <span className="material-symbols-outlined absolute left-3.5 text-slate-400 text-[20px] pointer-events-none">
                 lock
               </span>
-              <input 
+              <input
                 id="password"
-                type={showPassword ? "text" : "password"}
+                type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Masukkan kata sandi..."
-                className="w-full pl-11 pr-11 py-3 bg-[#F1F2F6] border border-transparent rounded-xl text-sm text-slate-900 focus:bg-white focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 outline-none transition-all" 
+                className="w-full pl-11 pr-11 py-3 bg-[#F1F2F6] border border-transparent rounded-xl text-sm text-slate-900 focus:bg-white focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 outline-none transition-all"
                 required
               />
-              <button 
-                aria-label="Tampilkan kata sandi" 
-                className="absolute right-3.5 text-slate-400 hover:text-slate-600 flex items-center justify-center cursor-pointer transition-colors bg-transparent border-0" 
+              <button
+                aria-label="Tampilkan kata sandi"
+                className="absolute right-3.5 text-slate-400 hover:text-slate-600 flex items-center justify-center cursor-pointer transition-colors bg-transparent border-0"
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
               >
@@ -188,20 +185,20 @@ function LoginForm() {
           {/* Checkbox Remember Me */}
           <div className="flex items-center justify-between mt-1">
             <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input 
-                type="checkbox" 
+              <input
+                type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 rounded text-[#01A684] focus:ring-[#01A684] border-slate-300 accent-[#01A684] cursor-pointer" 
+                className="w-4 h-4 rounded text-[#01A684] focus:ring-[#01A684] border-slate-300 accent-[#01A684] cursor-pointer"
               />
               <span className="text-xs text-slate-600 font-medium">Ingat saya di perangkat ini</span>
             </label>
           </div>
 
           {/* Submit Button */}
-          <button 
+          <button
             disabled={isLoading}
-            className="w-full bg-[#01A684] hover:bg-[#008769] text-white font-semibold py-3.5 rounded-xl shadow-md hover:shadow-lg active:scale-[0.99] transition-all flex items-center justify-center gap-2 text-sm mt-2 cursor-pointer border-0" 
+            className="w-full bg-[#01A684] hover:bg-[#008769] text-white font-semibold py-3.5 rounded-xl shadow-md hover:shadow-lg active:scale-[0.99] transition-all flex items-center justify-center gap-2 text-sm mt-2 cursor-pointer border-0"
             type="submit"
           >
             <span>{isLoading ? 'Memproses...' : 'Masuk Sekarang'}</span>
@@ -220,22 +217,34 @@ function LoginForm() {
 
         {/* Social SSO Buttons */}
         <div className="grid grid-cols-2 gap-3">
-          <button 
-            className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer" 
+          <button
+            className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer"
             type="button"
             onClick={() => alert('Fitur Google SSO akan segera hadir.')}
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24">
-              <path d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.3 9 5 12 5z" fill="#EA4335"></path>
-              <path d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.6h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.9z" fill="#4285F4"></path>
-              <path d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.8 0-1.3.2-2.1.4-2.8L1.9 6.3C.7 8.7 0 10.3 0 12s.7 3.3 1.9 5.7l3.7-2.9z" fill="#FBBC05"></path>
-              <path d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.3-6.4-5.2L1.9 16c1.8 3.7 5.6 7 10.1 7z" fill="#34A853"></path>
+              <path
+                d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.3 9 5 12 5z"
+                fill="#EA4335"
+              ></path>
+              <path
+                d="M23.5 12.3c0-.8-.1-1.7-.2-2.3H12v4.6h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.9z"
+                fill="#4285F4"
+              ></path>
+              <path
+                d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.8 0-1.3.2-2.1.4-2.8L1.9 6.3C.7 8.7 0 10.3 0 12s.7 3.3 1.9 5.7l3.7-2.9z"
+                fill="#FBBC05"
+              ></path>
+              <path
+                d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.3-6.4-5.2L1.9 16c1.8 3.7 5.6 7 10.1 7z"
+                fill="#34A853"
+              ></path>
             </svg>
             <span>Google</span>
           </button>
 
-          <button 
-            className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer" 
+          <button
+            className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer"
             type="button"
             onClick={() => alert('Fitur Apple ID SSO akan segera hadir.')}
           >
@@ -250,8 +259,8 @@ function LoginForm() {
         <div className="text-center mt-6 mb-3">
           <p className="text-xs text-slate-600">
             Belum memiliki akun outlet?
-            <a 
-              className="text-[#01A684] font-semibold hover:underline ml-1 cursor-pointer" 
+            <a
+              className="text-[#01A684] font-semibold hover:underline ml-1 cursor-pointer"
               onClick={(e) => {
                 e.preventDefault();
                 navigate('/register');
@@ -269,7 +278,6 @@ function LoginForm() {
           </p>
         </footer>
       </div>
-
     </div>
   );
 }
