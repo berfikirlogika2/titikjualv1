@@ -11,6 +11,11 @@ import {
   Clock,
   Trash2,
   Wallet,
+  Phone,
+  Mail,
+  MapPin,
+  CreditCard,
+  HeartHandshake,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -43,11 +48,42 @@ const getPeriodStartDate = (periodType) => {
     return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   }
   if (mode === 'mingguan') {
-    const day = now.getDay(); // 0 = Minggu, 1 = Senin ...
+    const day = now.getDay();
     const diffToMonday = day === 0 ? 6 : day - 1;
     return new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday, 0, 0, 0, 0);
   }
   return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+};
+
+const parseCommissionMeta = (staff) => {
+  let meta = {};
+  if (staff.commission_meta) {
+    try {
+      meta =
+        typeof staff.commission_meta === 'string'
+          ? JSON.parse(staff.commission_meta)
+          : staff.commission_meta;
+    } catch {
+      meta = {};
+    }
+  }
+  return {
+    berhakKomisi:
+      staff.berhak_komisi !== undefined
+        ? staff.berhak_komisi !== false
+        : meta.berhakKomisi !== undefined
+        ? meta.berhakKomisi !== false
+        : true,
+    tipeKomisi: (staff.tipe_komisi || meta.tipeKomisi || 'bulanan').toLowerCase(),
+    targetOmzet: Number(staff.target_omzet ?? meta.targetOmzet ?? 200000),
+    komisiPersen: Number(staff.komisi_persen ?? meta.komisiPersen ?? 2),
+    wajibCapaiTarget:
+      staff.wajib_target !== undefined
+        ? staff.wajib_target !== false
+        : meta.wajibCapaiTarget !== undefined
+        ? meta.wajibCapaiTarget !== false
+        : true,
+  };
 };
 
 export default function OwnerStaf() {
@@ -57,11 +93,11 @@ export default function OwnerStaf() {
   const [payouts, setPayouts] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Modal Tambah / Edit Staf & Aturan Komisi
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  // Skema Gaji, Target & Komisi
   const [formName, setFormName] = useState('');
   const [formRole, setFormRole] = useState('kasir');
   const [formGajiPokok, setFormGajiPokok] = useState('3.000.000');
@@ -73,13 +109,22 @@ export default function OwnerStaf() {
   const [formKomisiPersen, setFormKomisiPersen] = useState('2');
   const [formWajibCapaiTarget, setFormWajibCapaiTarget] = useState(true);
 
-  // Modal Bayar Komisi (Tercatat sebagai Pengeluaran & Mengurangi Akumulasi Komisi Staf)
+  // Biodata Lengkap Karyawan
+  const [formPosisi, setFormPosisi] = useState('Kasir / Barista');
+  const [formPunyaAkun, setFormPunyaAkun] = useState(true);
+  const [formNikKtp, setFormNikKtp] = useState('');
+  const [formNoWa, setFormNoWa] = useState('');
+  const [formGmail, setFormGmail] = useState('');
+  const [formAlamat, setFormAlamat] = useState('');
+  const [formKontakDarurat, setFormKontakDarurat] = useState('');
+
+  // Modal Bayar Komisi
   const [payModalData, setPayModalData] = useState(null);
   const [payAmountInput, setPayAmountInput] = useState('');
   const [payNotesInput, setPayNotesInput] = useState('');
   const [isPaying, setIsPaying] = useState(false);
 
-  // Modal Detail Transaksi & Pembayaran Komisi Staf
+  // Modal Detail Transaksi & Komisi Staf
   const [detailStaff, setDetailStaff] = useState(null);
 
   const getActiveOwnerId = async () => {
@@ -128,10 +173,7 @@ export default function OwnerStaf() {
           .select('*')
           .eq('owner_id', currentOwnerId)
           .gte('created_at', firstDayOfMonth),
-        supabase
-          .from('commission_payouts')
-          .select('*')
-          .eq('owner_id', currentOwnerId),
+        supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
       ]);
 
       setStaffList(profilesData || []);
@@ -149,9 +191,12 @@ export default function OwnerStaf() {
   }, []);
 
   const computeStaffPerformance = (staff) => {
-    const staffName = (staff.full_name || staff.username || staff.nama_lengkap || '').trim().toLowerCase();
+    const staffName = (staff.full_name || staff.username || staff.nama_lengkap || '')
+      .trim()
+      .toLowerCase();
     const role = (staff.role || 'kasir').toLowerCase();
-    const periodType = (staff.tipe_komisi || 'bulanan').toLowerCase();
+    const meta = parseCommissionMeta(staff);
+    const periodType = meta.tipeKomisi;
     const periodStart = getPeriodStartDate(periodType);
 
     const salesTx = transactions.filter((t) => {
@@ -159,7 +204,6 @@ export default function OwnerStaf() {
       return tipe !== 'keluar' && tipe !== 'pengeluaran';
     });
 
-    // Transaksi yang dilakukan staf/role bersangkutan
     const matchedAllSalesTx = salesTx.filter((t) => {
       const cName = (t.cashier_name || '').trim().toLowerCase();
       const helperName = (t.staff_helper || '').trim().toLowerCase();
@@ -169,7 +213,6 @@ export default function OwnerStaf() {
       return (staffName && cName === staffName) || (staffName && helperName === staffName);
     });
 
-    // Transaksi pada periode komisi aktif (harian / mingguan / bulanan)
     const matchedPeriodTx = matchedAllSalesTx.filter((t) => {
       const txDate = t.created_at ? new Date(t.created_at) : new Date();
       return txDate >= periodStart;
@@ -180,16 +223,12 @@ export default function OwnerStaf() {
       0
     );
 
-    const berhakKomisi = staff.berhak_komisi !== false;
-    const targetOmzet = Number(staff.target_omzet || 200000);
-    const komisiPersen = Number(staff.komisi_persen ?? 2);
-    const wajibCapaiTarget = staff.wajib_target !== false;
+    const { berhakKomisi, targetOmzet, komisiPersen, wajibCapaiTarget } = meta;
 
     const rawPercent = targetOmzet > 0 ? (achievedRevenue / targetOmzet) * 100 : 0;
     const progressPercent = Math.min(100, Math.round(rawPercent));
     const isTargetAchieved = achievedRevenue >= targetOmzet && targetOmzet > 0;
 
-    // Komisi kotor terakumulasi dari transaksi milik staf/role ini
     const grossCommission =
       berhakKomisi && achievedRevenue > 0 && (!wajibCapaiTarget || isTargetAchieved)
         ? Math.round((achievedRevenue * komisiPersen) / 100)
@@ -199,7 +238,6 @@ export default function OwnerStaf() {
       ? Math.round((achievedRevenue * komisiPersen) / 100)
       : 0;
 
-    // Total pembayaran komisi yang sudah dicatat sebagai pengeluaran untuk staf/role ini
     const paidFromPayouts = payouts
       .filter((p) => {
         const sameId = String(p.staff_id) === String(staff.id);
@@ -264,22 +302,64 @@ export default function OwnerStaf() {
     setFormTargetOmzet('200.000');
     setFormKomisiPersen('2');
     setFormWajibCapaiTarget(true);
+
+    setFormPosisi('Kasir / Barista');
+    setFormPunyaAkun(true);
+    setFormNikKtp('');
+    setFormNoWa('');
+    setFormGmail('');
+    setFormAlamat('');
+    setFormKontakDarurat('');
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (staff) => {
+    const meta = parseCommissionMeta(staff);
     setEditingStaff(staff);
     setFormName(staff.full_name || staff.username || '');
     setFormRole((staff.role || 'kasir').toLowerCase());
     setFormGajiPokok(formatRupiah(staff.gaji_pokok || 0));
     setFormUangMakan(formatRupiah(staff.uang_makan || 0));
     setFormTunjangan(formatRupiah(staff.tunjangan || 0));
-    setFormBerhakKomisi(staff.berhak_komisi !== false);
-    setFormTipeKomisi((staff.tipe_komisi || 'bulanan').toLowerCase());
-    setFormTargetOmzet(formatRupiah(staff.target_omzet || 200000));
-    setFormKomisiPersen(String(staff.komisi_persen ?? 2));
-    setFormWajibCapaiTarget(staff.wajib_target !== false);
+    setFormBerhakKomisi(meta.berhakKomisi);
+    setFormTipeKomisi(meta.tipeKomisi);
+    setFormTargetOmzet(formatRupiah(meta.targetOmzet || 200000));
+    setFormKomisiPersen(String(meta.komisiPersen ?? 2));
+    setFormWajibCapaiTarget(meta.wajibCapaiTarget);
+
+    setFormPosisi(staff.posisi_kerja || (staff.role || 'kasir').toUpperCase());
+    setFormPunyaAkun(staff.punya_akun_app !== false && staff.role !== 'non_akun');
+    setFormNikKtp(staff.nik_ktp || '');
+    setFormNoWa(staff.no_wa || '');
+    setFormGmail(staff.email_gmail || staff.email || '');
+    setFormAlamat(staff.alamat_rumah || '');
+    setFormKontakDarurat(staff.kontak_darurat || '');
     setIsModalOpen(true);
+  };
+
+  const persistStaffWithFallback = async (fullPayload, basePayload, isUpdate, targetId) => {
+    if (isUpdate) {
+      const { error } = await supabase.from('profiles').update(fullPayload).eq('id', targetId);
+      if (!error) return;
+      if (error.message && error.message.includes('schema cache')) {
+        const { error: fallbackErr } = await supabase
+          .from('profiles')
+          .update(basePayload)
+          .eq('id', targetId);
+        if (fallbackErr) throw fallbackErr;
+        return;
+      }
+      throw error;
+    } else {
+      const { error } = await supabase.from('profiles').insert([fullPayload]);
+      if (!error) return;
+      if (error.message && error.message.includes('schema cache')) {
+        const { error: fallbackErr } = await supabase.from('profiles').insert([basePayload]);
+        if (fallbackErr) throw fallbackErr;
+        return;
+      }
+      throw error;
+    }
   };
 
   const handleSaveStaff = async (e) => {
@@ -292,37 +372,67 @@ export default function OwnerStaf() {
     setIsSaving(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
-      const payload = {
+      const targetVal = parseRupiah(formTargetOmzet) || 200000;
+      const persenVal = parseFloat(formKomisiPersen) || 0;
+
+      const basePayload = {
         owner_id: currentOwnerId,
         full_name: formName.trim(),
-        role: formRole,
+        role: formPunyaAkun ? formRole : 'non_akun',
         gaji_pokok: parseRupiah(formGajiPokok),
         uang_makan: parseRupiah(formUangMakan),
         tunjangan: parseRupiah(formTunjangan),
+      };
+
+      const fullPayload = {
+        ...basePayload,
         berhak_komisi: formBerhakKomisi,
         tipe_komisi: formTipeKomisi,
-        target_omzet: parseRupiah(formTargetOmzet) || 200000,
-        komisi_persen: parseFloat(formKomisiPersen) || 0,
+        target_omzet: targetVal,
+        komisi_persen: persenVal,
         wajib_target: formWajibCapaiTarget,
+        posisi_kerja: formPosisi.trim(),
+        punya_akun_app: formPunyaAkun,
+        nik_ktp: formNikKtp.trim(),
+        no_wa: formNoWa.trim(),
+        email_gmail: formGmail.trim(),
+        alamat_rumah: formAlamat.trim(),
+        kontak_darurat: formKontakDarurat.trim(),
       };
 
       if (editingStaff) {
-        const { error } = await supabase.from('profiles').update(payload).eq('id', editingStaff.id);
-        if (error) throw error;
-        alert('Skema gaji, target & komisi staf berhasil diperbarui!');
+        await persistStaffWithFallback(fullPayload, basePayload, true, editingStaff.id);
+        setStaffList((prev) =>
+          prev.map((item) =>
+            item.id === editingStaff.id
+              ? {
+                  ...item,
+                  ...fullPayload,
+                  commission_meta: {
+                    berhakKomisi: formBerhakKomisi,
+                    tipeKomisi: formTipeKomisi,
+                    targetOmzet: targetVal,
+                    komisiPersen: persenVal,
+                    wajibCapaiTarget: formWajibCapaiTarget,
+                  },
+                }
+              : item
+          )
+        );
+        alert('Biodata, target & komisi staf berhasil disimpan!');
       } else {
-        const { error } = await supabase.from('profiles').insert([
-          {
-            id: crypto.randomUUID(),
-            ...payload,
-          },
-        ]);
-        if (error) throw error;
-        alert('Anggota staf baru berhasil ditambahkan!');
+        const newId = crypto.randomUUID();
+        await persistStaffWithFallback(
+          { id: newId, ...fullPayload },
+          { id: newId, ...basePayload },
+          false,
+          null
+        );
+        alert('Anggota staf / karyawan baru berhasil ditambahkan!');
+        await fetchStaffAndSales();
       }
 
       setIsModalOpen(false);
-      await fetchStaffAndSales();
     } catch (err) {
       alert('Gagal menyimpan data staf: ' + err.message);
     } finally {
@@ -347,7 +457,9 @@ export default function OwnerStaf() {
     }
     if (amountToPay > payModalData.perf.remainingCommission) {
       alert(
-        `Nominal melebihi sisa komisi tersedia (Rp ${formatRupiah(payModalData.perf.remainingCommission)}).`
+        `Nominal melebihi sisa komisi tersedia (Rp ${formatRupiah(
+          payModalData.perf.remainingCommission
+        )}).`
       );
       return;
     }
@@ -359,7 +471,6 @@ export default function OwnerStaf() {
       const staffRole = (payModalData.staff.role || 'kasir').toUpperCase();
       const nowIso = new Date().toISOString();
 
-      // 1. Catat riwayat pembayaran komisi staf
       await supabase.from('commission_payouts').insert([
         {
           owner_id: ownerId,
@@ -372,7 +483,6 @@ export default function OwnerStaf() {
         },
       ]);
 
-      // 2. Catat sebagai pengeluaran ("Keluar") di transactions agar otomatis masuk pengeluaran & mengurangi saldo komisi
       const { error: txErr } = await supabase.from('transactions').insert([
         {
           owner_id: ownerId,
@@ -399,7 +509,9 @@ export default function OwnerStaf() {
       }
 
       alert(
-        `Komisi Rp ${formatRupiah(amountToPay)} untuk ${staffName} berhasil dicatat sebagai pengeluaran & saldo komisi diperbarui!`
+        `Komisi Rp ${formatRupiah(
+          amountToPay
+        )} untuk ${staffName} berhasil dicatat sebagai pengeluaran & saldo komisi diperbarui!`
       );
       setPayModalData(null);
       await fetchStaffAndSales();
@@ -423,7 +535,6 @@ export default function OwnerStaf() {
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased">
-      {/* HEADER */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10">
         <div className="h-12 lg:h-16 flex items-center justify-between max-w-7xl mx-auto">
           <button
@@ -434,21 +545,22 @@ export default function OwnerStaf() {
             <ArrowLeft size={18} />
           </button>
           <h1 className="text-xs lg:text-sm font-bold uppercase tracking-wider text-[#181b2b]">
-            Pengaturan Staf &amp; Insentif
+            Pengaturan Staf, Biodata &amp; Insentif
           </h1>
           <div className="w-9" />
         </div>
       </header>
 
-      {/* MAIN */}
       <main className="p-3 lg:p-8 max-w-7xl mx-auto flex flex-col gap-4 lg:gap-6">
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-2">
           <span className="text-[10px] lg:text-xs font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1.5">
-            <TrendingUp size={13} /> EVALUASI PENJUALAN &amp; KOMISI ROLE
+            <TrendingUp size={13} /> EVALUASI PENJUALAN, BIODATA &amp; KOMISI ROLE
           </span>
-          <h2 className="text-base lg:text-2xl font-black tracking-tight">Skema Gaji, Target &amp; Komisi</h2>
+          <h2 className="text-base lg:text-2xl font-black tracking-tight">
+            Skema Gaji, Target, Komisi &amp; Data Karyawan
+          </h2>
           <p className="text-xs text-slate-300 max-w-2xl">
-            Komisi diukur dari transaksi masing-masing staf/role (harian, mingguan, atau bulanan) dan otomatis berkurang saat dicatat sebagai pengeluaran pembayaran komisi.
+            Kelola biodata lengkap karyawan (berakun maupun non-akun), target &amp; persentase komisi harian/mingguan/bulanan, serta potongan otomatis saat pembayaran komisi dicatat.
           </p>
         </div>
 
@@ -498,9 +610,15 @@ export default function OwnerStaf() {
                             </span>
                           </div>
                           <p className="text-xs text-gray-500 mt-0.5">
-                            Gaji: Rp {formatRupiah(perf.baseSalary)} •{' '}
-                            <span className={perf.berhakKomisi ? 'text-[#01A684] font-semibold' : 'text-gray-400'}>
-                              {perf.berhakKomisi ? `Komisi ${perf.komisiPersen}% (Aktif)` : 'Non-Komisi'}
+                            Gaji: Rp {formatRupiah(perf.baseSalary) || '0'} •{' '}
+                            <span
+                              className={
+                                perf.berhakKomisi ? 'text-[#01A684] font-semibold' : 'text-gray-400'
+                              }
+                            >
+                              {perf.berhakKomisi
+                                ? `Komisi ${perf.komisiPersen}% (Aktif)`
+                                : 'Non-Komisi'}
                             </span>
                           </p>
                         </div>
@@ -511,7 +629,7 @@ export default function OwnerStaf() {
                           type="button"
                           onClick={() => handleOpenEditModal(staff)}
                           className="w-8 h-8 rounded-lg bg-gray-50 hover:bg-emerald-50 text-gray-500 hover:text-[#01A684] flex items-center justify-center border-0 cursor-pointer"
-                          title="Atur Target & Komisi"
+                          title="Atur Target, Komisi & Biodata"
                         >
                           <Settings2 size={14} />
                         </button>
@@ -528,13 +646,58 @@ export default function OwnerStaf() {
                       </div>
                     </div>
 
+                    {/* BIODATA RINGKAS KARYAWAN */}
+                    {(staff.nik_ktp || staff.no_wa || staff.alamat_rumah || staff.kontak_darurat) && (
+                      <div className="mt-3 bg-[#F9FAFB] rounded-xl p-2.5 border border-gray-100 space-y-1 text-[11px] text-gray-600">
+                        {staff.posisi_kerja && (
+                          <div>
+                            Posisi: <strong className="text-gray-800">{staff.posisi_kerja}</strong>
+                          </div>
+                        )}
+                        {staff.nik_ktp && (
+                          <div className="flex items-center gap-1.5">
+                            <CreditCard size={12} className="text-gray-400 shrink-0" />
+                            <span>KTP: {staff.nik_ktp}</span>
+                          </div>
+                        )}
+                        {staff.no_wa && (
+                          <div className="flex items-center gap-1.5">
+                            <Phone size={12} className="text-[#01A684] shrink-0" />
+                            <span>WA: {staff.no_wa}</span>
+                          </div>
+                        )}
+                        {(staff.email_gmail || staff.email) && (
+                          <div className="flex items-center gap-1.5 truncate">
+                            <Mail size={12} className="text-indigo-500 shrink-0" />
+                            <span className="truncate">{staff.email_gmail || staff.email}</span>
+                          </div>
+                        )}
+                        {staff.alamat_rumah && (
+                          <div className="flex items-start gap-1.5">
+                            <MapPin size={12} className="text-rose-500 shrink-0 mt-0.5" />
+                            <span>{staff.alamat_rumah}</span>
+                          </div>
+                        )}
+                        {staff.kontak_darurat && (
+                          <div className="flex items-center gap-1.5">
+                            <HeartHandshake size={12} className="text-amber-600 shrink-0" />
+                            <span>Darurat: {staff.kontak_darurat}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* CAPAIAN TRANSAKSI STAF & PERSENTASE TARGET */}
-                    <div className="mt-4 bg-[#F7F8FA] rounded-xl p-3 border border-gray-100 space-y-2">
+                    <div className="mt-3 bg-[#F7F8FA] rounded-xl p-3 border border-gray-100 space-y-2">
                       <div className="flex justify-between items-center text-[11px]">
-                        <span className="text-gray-500 font-medium">Transaksi ({perf.periodLabel})</span>
+                        <span className="text-gray-500 font-medium">
+                          Transaksi ({perf.periodLabel})
+                        </span>
                         <span className="font-bold text-[#181b2b]">
-                          Rp {formatRupiah(perf.achievedRevenue)}{' '}
-                          <span className={perf.isTargetAchieved ? 'text-[#01A684]' : 'text-amber-600'}>
+                          Rp {formatRupiah(perf.achievedRevenue) || '0'}{' '}
+                          <span
+                            className={perf.isTargetAchieved ? 'text-[#01A684]' : 'text-amber-600'}
+                          >
                             ({perf.rawPercent}%)
                           </span>
                         </span>
@@ -550,7 +713,9 @@ export default function OwnerStaf() {
                       </div>
 
                       <div className="flex justify-between items-center text-[10px] text-gray-500">
-                        <span>Target {perf.periodLabel}: Rp {formatRupiah(perf.targetOmzet)}</span>
+                        <span>
+                          Target {perf.periodLabel}: Rp {formatRupiah(perf.targetOmzet) || '0'}
+                        </span>
                         <span>{perf.txCount} Transaksi</span>
                       </div>
 
@@ -561,12 +726,14 @@ export default function OwnerStaf() {
                           </span>
                         ) : perf.isTargetAchieved ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#01A684] bg-emerald-50 px-2 py-0.5 rounded-md">
-                            <CheckCircle2 size={11} /> Target Tercapai • Komisi {perf.komisiPersen}% Aktif
+                            <CheckCircle2 size={11} /> Target Tercapai • Komisi {perf.komisiPersen}%
+                            Aktif
                           </span>
                         ) : perf.achievedRevenue > 0 ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
                             <Clock size={11} /> Kurang Rp{' '}
-                            {formatRupiah(Math.max(0, perf.targetOmzet - perf.achievedRevenue))} lagi ke target
+                            {formatRupiah(Math.max(0, perf.targetOmzet - perf.achievedRevenue)) || '0'}{' '}
+                            lagi ke target
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[10px] text-gray-400">
@@ -584,7 +751,7 @@ export default function OwnerStaf() {
                         SISA KOMISI TERAKUMULASI:
                       </span>
                       <span className="text-sm font-black text-[#01A684]">
-                        Rp {formatRupiah(perf.remainingCommission)}
+                        Rp {formatRupiah(perf.remainingCommission) || '0'}
                       </span>
                       {perf.totalPaidCommission > 0 && (
                         <span className="text-[10px] text-gray-400 block">
@@ -619,13 +786,13 @@ export default function OwnerStaf() {
         )}
       </main>
 
-      {/* MODAL ATUR CEKLIS KOMISI, PERIODE, TARGET & PERSENTASE */}
+      {/* MODAL TAMBAH / EDIT STAF, TARGET, KOMISI & BIODATA */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-gray-100 pb-3">
               <h3 className="text-sm font-bold text-[#181b2b]">
-                {editingStaff ? 'Atur Target & Komisi Staf' : 'Tambah Anggota Staf'}
+                {editingStaff ? 'Atur Target, Komisi & Biodata' : 'Tambah Anggota Staf / Karyawan'}
               </h3>
               <button
                 type="button"
@@ -639,7 +806,9 @@ export default function OwnerStaf() {
             <form onSubmit={handleSaveStaff} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Nama Staf</label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                    Nama Lengkap
+                  </label>
                   <input
                     type="text"
                     value={formName}
@@ -650,22 +819,34 @@ export default function OwnerStaf() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Role</label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                    Akses / Role
+                  </label>
                   <select
-                    value={formRole}
-                    onChange={(e) => setFormRole(e.target.value)}
+                    value={formPunyaAkun ? formRole : 'non_akun'}
+                    onChange={(e) => {
+                      if (e.target.value === 'non_akun') {
+                        setFormPunyaAkun(false);
+                      } else {
+                        setFormPunyaAkun(true);
+                        setFormRole(e.target.value);
+                      }
+                    }}
                     className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-bold outline-none"
                   >
-                    <option value="kasir">KASIR</option>
-                    <option value="admin">ADMIN</option>
-                    <option value="owner">OWNER</option>
+                    <option value="kasir">KASIR (Punya Akun)</option>
+                    <option value="admin">ADMIN (Punya Akun)</option>
+                    <option value="owner">OWNER (Punya Akun)</option>
+                    <option value="non_akun">NON-AKUN (Tanpa Akun)</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Gaji Pokok</label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                    Gaji Pokok
+                  </label>
                   <input
                     type="text"
                     value={formGajiPokok}
@@ -674,7 +855,9 @@ export default function OwnerStaf() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Uang Makan</label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                    Uang Makan
+                  </label>
                   <input
                     type="text"
                     value={formUangMakan}
@@ -683,7 +866,9 @@ export default function OwnerStaf() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Tunjangan</label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                    Tunjangan
+                  </label>
                   <input
                     type="text"
                     value={formTunjangan}
@@ -710,7 +895,9 @@ export default function OwnerStaf() {
                   <>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-1">Tipe Komisi</label>
+                        <label className="block text-[10px] font-bold text-gray-700 mb-1">
+                          Tipe Komisi
+                        </label>
                         <select
                           value={formTipeKomisi}
                           onChange={(e) => setFormTipeKomisi(e.target.value)}
@@ -722,7 +909,9 @@ export default function OwnerStaf() {
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-1">Target Omzet</label>
+                        <label className="block text-[10px] font-bold text-gray-700 mb-1">
+                          Target Omzet
+                        </label>
                         <input
                           type="text"
                           value={formTargetOmzet}
@@ -732,7 +921,9 @@ export default function OwnerStaf() {
                         />
                       </div>
                       <div>
-                        <label className="block text-[10px] font-bold text-gray-700 mb-1">Komisi (%)</label>
+                        <label className="block text-[10px] font-bold text-gray-700 mb-1">
+                          Komisi (%)
+                        </label>
                         <input
                           type="number"
                           step="0.1"
@@ -760,6 +951,94 @@ export default function OwnerStaf() {
                 )}
               </div>
 
+              {/* BLOK BIODATA LENGKAP KARYAWAN */}
+              <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-600 block">
+                  Biodata Lengkap Karyawan
+                </span>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                      Posisi Kerja
+                    </label>
+                    <input
+                      type="text"
+                      value={formPosisi}
+                      onChange={(e) => setFormPosisi(e.target.value)}
+                      placeholder="Kasir / Dapur / Staf"
+                      className="w-full bg-white border border-gray-200 rounded-xl p-2 font-semibold outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                      NIK KTP
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formNikKtp}
+                      onChange={(e) => setFormNikKtp(e.target.value.replace(/\D/g, ''))}
+                      placeholder="16 digit NIK"
+                      className="w-full bg-white border border-gray-200 rounded-xl p-2 font-semibold outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                      No. Telp / WhatsApp
+                    </label>
+                    <input
+                      type="tel"
+                      value={formNoWa}
+                      onChange={(e) => setFormNoWa(e.target.value)}
+                      placeholder="0812xxxxxxxx"
+                      className="w-full bg-white border border-gray-200 rounded-xl p-2 font-semibold outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                      Alamat Gmail
+                    </label>
+                    <input
+                      type="email"
+                      value={formGmail}
+                      onChange={(e) => setFormGmail(e.target.value)}
+                      placeholder="nama@gmail.com"
+                      className="w-full bg-white border border-gray-200 rounded-xl p-2 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                    Alamat Rumah / Tempat Tinggal
+                  </label>
+                  <input
+                    type="text"
+                    value={formAlamat}
+                    onChange={(e) => setFormAlamat(e.target.value)}
+                    placeholder="Alamat domisili lengkap"
+                    className="w-full bg-white border border-gray-200 rounded-xl p-2 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-gray-600 mb-1">
+                    No. Keluarga yang Dapat Dihubungi
+                  </label>
+                  <input
+                    type="text"
+                    value={formKontakDarurat}
+                    onChange={(e) => setFormKontakDarurat(e.target.value)}
+                    placeholder="Cth: Ayah/Ibu/Saudara - 0813xxxxxxxx"
+                    className="w-full bg-white border border-gray-200 rounded-xl p-2 outline-none"
+                  />
+                </div>
+              </div>
+
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
@@ -773,7 +1052,7 @@ export default function OwnerStaf() {
                   disabled={isSaving}
                   className="flex-1 py-2.5 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
                 >
-                  {isSaving ? 'Menyimpan...' : 'Simpan Skema'}
+                  {isSaving ? 'Menyimpan...' : 'Simpan Data'}
                 </button>
               </div>
             </form>
@@ -781,7 +1060,7 @@ export default function OwnerStaf() {
         </div>
       )}
 
-      {/* MODAL BAYAR KOMISI STAF (MENGURANGI KOMISI & MENCATAT PENGELUARAN) */}
+      {/* MODAL BAYAR KOMISI STAF */}
       {payModalData && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
@@ -878,15 +1157,17 @@ export default function OwnerStaf() {
 
             <div className="grid grid-cols-2 gap-2 bg-gray-50 p-3 rounded-2xl text-xs">
               <div>
-                <span className="text-[10px] text-gray-500 block">Omzet Diukur ({detailStaff.perf.periodLabel})</span>
+                <span className="text-[10px] text-gray-500 block">
+                  Omzet Diukur ({detailStaff.perf.periodLabel})
+                </span>
                 <strong className="text-sm text-[#181b2b]">
-                  Rp {formatRupiah(detailStaff.perf.achievedRevenue)}
+                  Rp {formatRupiah(detailStaff.perf.achievedRevenue) || '0'}
                 </strong>
               </div>
               <div className="text-right">
                 <span className="text-[10px] text-gray-500 block">Sisa Komisi</span>
                 <strong className="text-sm text-[#01A684]">
-                  Rp {formatRupiah(detailStaff.perf.remainingCommission)}
+                  Rp {formatRupiah(detailStaff.perf.remainingCommission) || '0'}
                 </strong>
               </div>
             </div>

@@ -1,52 +1,48 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ShieldCheck,
-  RefreshCw,
-  LogOut,
+  TrendingUp,
+  ArrowUpRight,
+  ArrowDownLeft,
+  PieChart,
+  Bell,
+  Menu,
+  Wallet,
   Coffee,
   Package,
   Tag,
-  Receipt,
+  Users,
   ChevronRight,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Lock,
-  Unlock,
-  Layers,
+  Sparkles,
+  RefreshCw,
+  Wrench,
+  ReceiptText,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import AdminBottomNav from './AdminBottomNav';
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
+  const [activeFilter, setActiveFilter] = useState('Bulan');
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [maintenanceEstimate, setMaintenanceEstimate] = useState(0);
 
   const [adminProfile, setAdminProfile] = useState({
     name: localStorage.getItem('nama_lengkap') || 'Admin Outlet',
     initials: 'AD',
-    ownerId: localStorage.getItem('owner_id') || 'toko_123',
   });
 
-  const [stats, setStats] = useState({
+  const [dashboardData, setDashboardData] = useState({
+    omzet: 0,
+    pemasukan: 0,
+    pengeluaran: 0,
+    saldo: 0,
     totalProduk: 0,
     totalBahan: 0,
-    totalDiskonAktif: 0,
-    transaksiHariIni: 0,
-    shiftAktifCount: 0,
-    produkMenipis: [],
-    bahanKritis: [],
-    recentShifts: [],
+    totalDiskon: 0,
+    totalStaf: 0,
+    totalTransaksi: 0,
   });
-
-  const getInitials = (name) => {
-    if (!name) return 'AD';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return name.substring(0, 2).toUpperCase();
-  };
 
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
@@ -64,7 +60,7 @@ export default function AdminDashboard() {
       }
       const { data: prof } = await supabase
         .from('profiles')
-        .select('owner_id, full_name')
+        .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
 
@@ -76,243 +72,285 @@ export default function AdminDashboard() {
     return 'toko_123';
   };
 
-  const loadAdminOverview = async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    else setLoading(true);
+  const getInitials = (name) => {
+    if (!name) return 'AD';
+    const parts = name.trim().split(' ');
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return name.substring(0, 2).toUpperCase();
+  };
 
+  const loadDashboardAll = async () => {
+    setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
       const storedName = localStorage.getItem('nama_lengkap') || 'Admin Outlet';
-
       setAdminProfile({
         name: storedName,
         initials: getInitials(storedName),
-        ownerId: currentOwnerId,
       });
 
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const now = new Date();
+      let txQuery = supabase
+        .from('transactions')
+        .select('total_amount, total_pay, type, created_at')
+        .eq('owner_id', currentOwnerId);
+
+      if (activeFilter === 'Minggu') {
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        txQuery = txQuery.gte('created_at', weekAgo);
+      } else if (activeFilter === 'Bulan') {
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfMonth);
+      } else if (activeFilter === 'Tahun') {
+        const startOfYear = new Date(now.getFullYear(), 0, 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfYear);
+      }
 
       const [
-        { data: prodData },
-        { data: bahanData },
-        { data: diskonData },
-        { count: txTodayCount },
-        { data: shiftData },
+        { data: txs },
+        { data: estData },
+        { count: prodCount },
+        { count: bahanCount },
+        { count: diskonCount },
+        { count: stafCount },
       ] = await Promise.all([
-        supabase.from('products').select('id, nama, name, stok_manual, stok, stok_min, satuan, tipe_stok').eq('owner_id', currentOwnerId),
-        supabase.from('ingredients').select('id, nama, stok, limit_min, satuan').eq('owner_id', currentOwnerId),
-        supabase.from('discounts').select('id, status').eq('owner_id', currentOwnerId),
+        txQuery,
         supabase
-          .from('transactions')
-          .select('*', { count: 'exact', head: true })
+          .from('monthly_expense_estimates')
+          .select('maintenance')
           .eq('owner_id', currentOwnerId)
-          .gte('created_at', todayStart.toISOString()),
-        supabase
-          .from('cashier_shifts')
-          .select('*')
-          .eq('owner_id', currentOwnerId)
-          .order('opened_at', { ascending: false })
-          .limit(5),
+          .maybeSingle(),
+        supabase.from('products').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
       ]);
 
-      const prods = prodData || [];
-      const bahans = bahanData || [];
-      const diskons = diskonData || [];
-      const shifts = shiftData || [];
+      let totalOmzet = 0;
+      let totalKeluar = 0;
+      let countTrx = 0;
 
-      const lowProds = prods.filter((p) => {
-        if ((p.tipe_stok || 'manual') !== 'manual') return false;
-        const stokVal = Number(p.stok_manual ?? p.stok ?? 0);
-        const minVal = Number(p.stok_min ?? 5);
-        return stokVal <= minVal;
+      (txs || []).forEach((curr) => {
+        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const type = curr.type || 'Masuk';
+        if (type === 'Masuk') {
+          totalOmzet += amount;
+          countTrx++;
+        } else if (type === 'Keluar') {
+          totalKeluar += amount;
+        }
       });
 
-      const lowBahans = bahans.filter((b) => {
-        const stokVal = Number(b.stok ?? 0);
-        const minVal = b.limit_min !== null && b.limit_min !== undefined ? Number(b.limit_min) : 5;
-        return stokVal <= minVal;
-      });
+      // Admin hanya melihat estimasi pengeluaran khusus maintenance (tanpa detail/pengaturan biaya bulanan lain)
+      setMaintenanceEstimate(Number(estData?.maintenance || 0));
 
-      const activeDisc = diskons.filter((d) => d.status === 'aktif').length;
-      const openShifts = shifts.filter((s) => s.status === 'OPEN').length;
-
-      setStats({
-        totalProduk: prods.length,
-        totalBahan: bahans.length,
-        totalDiskonAktif: activeDisc,
-        transaksiHariIni: txTodayCount || 0,
-        shiftAktifCount: openShifts,
-        produkMenipis: lowProds,
-        bahanKritis: lowBahans,
-        recentShifts: shifts,
+      setDashboardData({
+        omzet: totalOmzet,
+        pemasukan: totalOmzet,
+        pengeluaran: totalKeluar,
+        saldo: totalOmzet - totalKeluar,
+        totalProduk: prodCount || 0,
+        totalBahan: bahanCount || 0,
+        totalDiskon: diskonCount || 0,
+        totalStaf: stafCount || 0,
+        totalTransaksi: countTrx,
       });
     } catch (err) {
       console.error('Gagal memuat dashboard admin:', err.message);
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    loadAdminOverview(false);
-  }, []);
-
-  const handleLogout = async () => {
-    if (window.confirm('Yakin ingin keluar dari Panel Admin?')) {
-      await supabase.auth.signOut();
-      localStorage.clear();
-      navigate('/login-form');
-    }
-  };
+    loadDashboardAll();
+  }, [activeFilter]);
 
   const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
-      {/* HEADER */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 lg:w-9 lg:h-9 rounded-full bg-emerald-100 border border-emerald-200 text-[#01a684] font-bold flex items-center justify-center text-xs shadow-2xs">
-              {adminProfile.initials}
-            </div>
-            <div>
-              <h1 className="text-[11px] lg:text-xs font-bold text-[#181b2b] leading-tight">
-                Halo, {adminProfile.name}
-              </h1>
-              <p className="text-[8px] lg:text-[9px] text-[#86899B] font-medium">
-                Admin Operasional • {adminProfile.ownerId}
-              </p>
+            <button
+              type="button"
+              className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-[#181b2b] hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer border-0 bg-transparent"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 lg:w-9 lg:h-9 rounded-full bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold flex items-center justify-center text-xs shadow-2xs">
+                {adminProfile.initials}
+              </div>
+              <div>
+                <h1 className="text-[11px] lg:text-xs font-bold text-[#181b2b] leading-tight">
+                  Halo, {adminProfile.name}
+                </h1>
+                <p className="text-[8px] lg:text-[9px] text-[#86899B] font-medium">Admin Operasional</p>
+              </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => loadAdminOverview(true)}
+              onClick={loadDashboardAll}
               className="w-9 h-9 flex items-center justify-center rounded-full bg-white hover:bg-slate-100 text-[#01a684] transition-colors cursor-pointer border-0"
               title="Refresh Data"
             >
-              <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             </button>
             <button
               type="button"
-              onClick={handleLogout}
-              className="md:hidden w-9 h-9 flex items-center justify-center rounded-full bg-rose-50 text-rose-600 transition-colors cursor-pointer border-0"
-              title="Keluar"
+              className="w-9 h-9 flex items-center justify-center rounded-full bg-white text-[#181b2b] border-0"
             >
-              <LogOut size={15} />
+              <Bell size={16} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
-        {/* KOLOM KIRI */}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
-          {/* HERO BANNER */}
-          <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-7 shadow-md relative overflow-hidden flex flex-col gap-2">
-            <span className="text-[9px] lg:text-xs font-bold text-emerald-300 uppercase tracking-widest flex items-center gap-1.5">
-              <ShieldCheck size={13} /> KENDALI OPERASIONAL HARIAN
-            </span>
-            <h2 className="text-base lg:text-2xl font-black tracking-tight">Ringkasan Operasional Outlet</h2>
-            <p className="text-[10px] lg:text-xs text-slate-300 leading-relaxed max-w-xl">
-              Pantau ketersediaan stok produk, bahan baku gudang, promo kasir aktif, dan status buka/tutup shift harian.
-            </p>
-          </div>
-
-          {/* 4 KPI OPERASIONAL (TANPA GAJI / LABA SENSITIF) */}
-          <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
-            <div
-              onClick={() => navigate('/admin/produk')}
-              className="bg-white/85 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs cursor-pointer hover:border-[#01a684] transition-all"
-            >
-              <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">
-                TRANSAKSI HARI INI
-              </span>
-              <div className="text-xl lg:text-2xl font-black text-[#01a684] mt-1 tabular-nums">
-                {loading ? '...' : stats.transaksiHariIni}
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-6 border border-white/90 shadow-xs relative overflow-hidden">
+            <div className="flex justify-between items-start mb-1">
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider flex items-center gap-1">
+                  <Sparkles size={11} className="text-[#01a684]" /> TOTAL OMZET BISNIS • {activeFilter.toUpperCase()}
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <h2 className="text-xl lg:text-3xl font-black text-[#181b2b] tracking-tight tabular-nums">
+                    {loading ? 'Memuat...' : `Rp ${formatRp(dashboardData.omzet)}`}
+                  </h2>
+                  <span className="text-[9px] lg:text-[10px] font-extrabold text-[#01a684] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-0.5">
+                    <TrendingUp size={10} /> Aktif
+                  </span>
+                </div>
               </div>
-              <span className="text-[9px] text-slate-500 font-medium block mt-1">
-                {stats.shiftAktifCount} Shift kasir sedang aktif
-              </span>
             </div>
 
-            <div
-              onClick={() => navigate('/admin/bahan')}
-              className="bg-white/85 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs cursor-pointer hover:border-rose-400 transition-all"
-            >
-              <span className="text-[9px] lg:text-[10px] font-bold text-rose-600 uppercase tracking-wider">
-                PERINGATAN STOK
-              </span>
-              <div className="text-xl lg:text-2xl font-black text-rose-600 mt-1 tabular-nums">
-                {loading ? '...' : stats.produkMenipis.length + stats.bahanKritis.length}
-              </div>
-              <span className="text-[9px] text-slate-500 font-medium block mt-1">
-                {stats.produkMenipis.length} produk &amp; {stats.bahanKritis.length} bahan kritis
-              </span>
+            <div className="relative h-24 lg:h-32 w-full mt-3">
+              <svg className="w-full h-full overflow-visible" viewBox="0 0 300 100" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="adminChartGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#01a684" stopOpacity="0.35" />
+                    <stop offset="100%" stopColor="#01a684" stopOpacity="0.0" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10 L 300 100 L 0 100 Z"
+                  fill="url(#adminChartGradient)"
+                />
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10"
+                  fill="none"
+                  stroke="#01a684"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
             </div>
           </div>
 
-          {/* DAFTAR PERINGATAN STOK KRITIS */}
-          <div className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
-                <AlertTriangle size={14} className="text-amber-500" /> Item Perlu Restock Segera
-              </h3>
+          <div className="bg-white/60 backdrop-blur-md p-1.5 rounded-2xl border border-white/80 flex shadow-2xs">
+            {['Minggu', 'Bulan', 'Tahun'].map((tab) => (
               <button
+                key={tab}
                 type="button"
-                onClick={() => navigate('/admin/bahan')}
-                className="text-[10px] font-bold text-[#01a684] bg-transparent border-0 cursor-pointer hover:underline"
+                onClick={() => setActiveFilter(tab)}
+                className={`flex-1 py-2 rounded-xl text-[11px] lg:text-xs transition-all duration-200 cursor-pointer text-center border-0 ${
+                  activeFilter === tab
+                    ? 'bg-[#181b2b] text-white font-bold shadow-xs scale-[1.01]'
+                    : 'text-[#86899B] font-medium hover:text-[#181b2b] bg-transparent'
+                }`}
               >
-                Kelola Gudang
+                {tab}
               </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
+            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+              <div className="flex justify-between items-center mb-1.5">
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">
+                  PEMASUKAN
+                </span>
+                <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                  <ArrowDownLeft size={12} />
+                </div>
+              </div>
+              <div>
+                <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
+                  {loading ? '...' : `Rp ${formatRp(dashboardData.pemasukan)}`}
+                </div>
+                <span className="text-[9px] text-slate-500 font-medium block mt-1">
+                  {dashboardData.totalTransaksi} Transaksi Berhasil
+                </span>
+              </div>
             </div>
 
-            {loading ? (
-              <p className="text-xs text-[#86899B] py-4 text-center">Memeriksa stok...</p>
-            ) : stats.produkMenipis.length === 0 && stats.bahanKritis.length === 0 ? (
-              <div className="p-3.5 rounded-2xl bg-emerald-50 text-[#01a684] text-xs font-semibold flex items-center gap-2">
-                <CheckCircle2 size={16} /> Semua stok produk dan bahan baku dalam kondisi aman.
+            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+              <div className="flex justify-between items-center mb-1.5">
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">
+                  PENGELUARAN
+                </span>
+                <div className="w-5 h-5 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
+                  <ArrowUpRight size={12} />
+                </div>
               </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {stats.produkMenipis.slice(0, 4).map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex justify-between items-center p-2.5 rounded-xl bg-amber-50/80 border border-amber-100 text-xs"
-                  >
-                    <span className="font-bold text-[#181b2b]">[Produk] {p.nama || p.name}</span>
-                    <span className="font-black text-amber-700">
-                      Sisa {p.stok_manual ?? p.stok ?? 0} {p.satuan || 'Pcs'}
-                    </span>
-                  </div>
-                ))}
-                {stats.bahanKritis.slice(0, 4).map((b) => (
-                  <div
-                    key={b.id}
-                    className="flex justify-between items-center p-2.5 rounded-xl bg-rose-50/80 border border-rose-100 text-xs"
-                  >
-                    <span className="font-bold text-[#181b2b]">[Bahan] {b.nama}</span>
-                    <span className="font-black text-rose-600">
-                      Sisa {b.stok} {b.satuan}
-                    </span>
-                  </div>
-                ))}
+              <div>
+                <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
+                  {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
+                </div>
+                <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
               </div>
-            )}
+            </div>
+          </div>
+
+          {/* CARD ESTIMASI PENGELUARAN MAINTENANCE SAJA (TANPA DETAIL / PENGATURAN BIAYA LAINNYA) */}
+          <div className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white/90 shadow-xs flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <Wrench size={20} />
+              </div>
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-[#86899B] block">
+                  ESTIMASI PENGELUARAN MAINTENANCE (BULANAN)
+                </span>
+                <h3 className="text-lg lg:text-2xl font-black text-[#181b2b] tabular-nums mt-0.5">
+                  {loading ? '...' : `Rp ${formatRp(maintenanceEstimate)}`}
+                </h3>
+                <span className="text-[10px] text-slate-500 block mt-0.5">
+                  Alokasi anggaran perawatan &amp; servis peralatan outlet
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* KOLOM KANAN */}
         <div className="lg:col-span-5 flex flex-col gap-3 lg:gap-5 w-full">
-          {/* HIGHLIGHT MODUL OPERASIONAL ADMIN */}
-          <div className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-2.5">
+          <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-6 shadow-md relative overflow-hidden flex items-center">
+            <div className="relative z-10 w-full flex justify-between items-start">
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
+                  <Wallet size={12} className="text-[#01a684]" /> SALDO KAS OPERASIONAL
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <h3 className="text-xl lg:text-2xl font-black tabular-nums tracking-tight">
+                    {loading ? '...' : `Rp ${formatRp(dashboardData.saldo)}`}
+                  </h3>
+                  <span className="text-[9px] font-bold text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30">
+                    Terpantau
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-2.5">
             <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
-              <Layers size={14} className="text-[#01a684]" /> Pintasan Modul Admin
+              <PieChart size={14} className="text-[#01a684]" /> Highlight Modul Outlet
             </h3>
 
             <div className="grid grid-cols-2 gap-2">
@@ -326,7 +364,7 @@ export default function AdminDashboard() {
                   </div>
                   <div>
                     <span className="text-[8px] text-[#86899B] font-bold block uppercase">Produk</span>
-                    <strong className="text-xs text-[#181b2b]">{stats.totalProduk} Menu</strong>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalProduk} Menu</strong>
                   </div>
                 </div>
                 <ChevronRight size={14} className="text-slate-400" />
@@ -342,7 +380,7 @@ export default function AdminDashboard() {
                   </div>
                   <div>
                     <span className="text-[8px] text-[#86899B] font-bold block uppercase">Bahan</span>
-                    <strong className="text-xs text-[#181b2b]">{stats.totalBahan} Item</strong>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalBahan} Item</strong>
                   </div>
                 </div>
                 <ChevronRight size={14} className="text-slate-400" />
@@ -357,24 +395,24 @@ export default function AdminDashboard() {
                     <Tag size={14} />
                   </div>
                   <div>
-                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Promo Aktif</span>
-                    <strong className="text-xs text-[#181b2b]">{stats.totalDiskonAktif} Voucher</strong>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Diskon</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalDiskon} Promo</strong>
                   </div>
                 </div>
                 <ChevronRight size={14} className="text-slate-400" />
               </div>
 
               <div
-                onClick={() => navigate('/admin/transaksi')}
+                onClick={() => navigate('/admin/staf')}
                 className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
               >
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
-                    <Receipt size={14} />
+                    <Users size={14} />
                   </div>
                   <div>
-                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Transaksi</span>
-                    <strong className="text-xs text-[#181b2b]">{stats.transaksiHariIni} Hari Ini</strong>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Karyawan</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalStaf} Orang</strong>
                   </div>
                 </div>
                 <ChevronRight size={14} className="text-slate-400" />
@@ -382,54 +420,23 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          {/* STATUS SHIFT KASIR TERBARU */}
-          <div className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
-                <Clock size={14} className="text-[#01a684]" /> Aktivitas Shift Kasir
-              </h3>
-              <button
-                type="button"
-                onClick={() => navigate('/admin/transaksi')}
-                className="text-[10px] font-bold text-[#01a684] bg-transparent border-0 cursor-pointer hover:underline"
-              >
-                Semua
-              </button>
-            </div>
-
-            {stats.recentShifts.length === 0 ? (
-              <p className="text-xs text-[#86899B] py-4 text-center">Belum ada riwayat shift kasir.</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {stats.recentShifts.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex justify-between items-center p-2.5 rounded-xl bg-[#F1F2F6] border border-[#E9EBED] text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                          s.status === 'OPEN' ? 'bg-emerald-100 text-[#01a684]' : 'bg-slate-200 text-slate-500'
-                        }`}
-                      >
-                        {s.status === 'OPEN' ? <Unlock size={13} /> : <Lock size={13} />}
-                      </div>
-                      <div>
-                        <p className="font-bold text-[#181b2b]">{s.cashier_name || 'Kasir'}</p>
-                        <p className="text-[9px] text-[#86899B]">Modal Laci: Rp {formatRp(s.opening_balance)}</p>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
-                        s.status === 'OPEN' ? 'bg-emerald-100 text-[#01a684]' : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {s.status}
-                    </span>
-                  </div>
-                ))}
+          {/* SHORTCUT MONITOR TRANSAKSI PER ROLE */}
+          <div
+            onClick={() => navigate('/admin/transaksi')}
+            className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs cursor-pointer hover:border-[#01a684] transition-all flex items-center justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#01a684] flex items-center justify-center">
+                <ReceiptText size={18} />
               </div>
-            )}
+              <div>
+                <h4 className="text-xs font-bold text-[#181b2b]">Monitor Transaksi Per Role</h4>
+                <p className="text-[11px] text-gray-500">
+                  Pantau arus masuk &amp; keluar dari Kasir, Admin, dan Owner
+                </p>
+              </div>
+            </div>
+            <ChevronRight size={16} className="text-gray-400" />
           </div>
         </div>
       </main>

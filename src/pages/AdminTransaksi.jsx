@@ -2,52 +2,64 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
-  ArrowDownRight,
-  Clock,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Search,
+  ShieldAlert,
   Lock,
-  Unlock,
-  Image as ImageIcon,
-  X,
-  RefreshCw,
-  Receipt,
+  ReceiptText,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import AdminBottomNav from './AdminBottomNav';
 
-const formatRupiahInput = (value) => {
-  const numberString = value.replace(/[^,\d]/g, '').toString();
-  const split = numberString.split(',');
-  let sisa = split[0].length % 3;
-  let rupiah = split[0].substr(0, sisa);
-  const ribuan = split[0].substr(sisa).match(/\d{3}/gi);
-
-  if (ribuan) {
-    const separator = sisa ? '.' : '';
-    rupiah += separator + ribuan.join('.');
+// Hasilkan kode unik deterministik agar pengeluaran sensitif Owner (gaji/komisi) tidak terbaca detailnya oleh Admin
+const maskSensitiveOwnerExpense = (tx) => {
+  const tipe = (tx.type || 'Masuk').toLowerCase();
+  if (tipe !== 'keluar' && tipe !== 'pengeluaran') {
+    return { isMasked: false, title: tx.notes || tx.invoice_no || 'Transaksi Masuk', badge: null };
   }
-  return split[1] !== undefined ? rupiah + ',' + split[1] : rupiah;
-};
 
-const parseRupiahNumber = (formattedStr) => {
-  if (!formattedStr) return 0;
-  return Number(formattedStr.replace(/\./g, ''));
+  const rawNotes = (tx.notes || '').toLowerCase();
+  const rawCategory = (tx.category || tx.kategori || '').toLowerCase();
+  const isSensitiveOwnerOutflow =
+    rawNotes.includes('gaji') ||
+    rawNotes.includes('komisi') ||
+    rawNotes.includes('insentif') ||
+    rawNotes.includes('bonus') ||
+    rawCategory.includes('gaji') ||
+    rawCategory.includes('komisi');
+
+  if (!isSensitiveOwnerOutflow) {
+    return {
+      isMasked: false,
+      title: tx.notes || tx.invoice_no || 'Pengeluaran Operasional',
+      badge: null,
+    };
+  }
+
+  const seed = String(tx.id || tx.created_at || '9999');
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 900000;
+  }
+  const uniqueCode = `OWN-SEC-${String(100000 + hash).slice(0, 6)}`;
+
+  return {
+    isMasked: true,
+    title: `Kode Otorisasi Owner #${uniqueCode}`,
+    badge: uniqueCode,
+  };
 };
 
 export default function AdminTransaksi() {
   const navigate = useNavigate();
-  const [activeFilter, setActiveFilter] = useState('Hari Ini');
   const [transactions, setTransactions] = useState([]);
-  const [shifts, setShifts] = useState([]);
+  const [profiles, setProfiles] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedReceipt, setSelectedReceipt] = useState(null);
 
-  // Modal Catat Pengeluaran Operasional Admin
-  const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [expenseAmount, setExpenseAmount] = useState('');
-  const [expenseDesc, setExpenseDesc] = useState('');
-  const [submittingExpense, setSubmittingExpense] = useState(false);
-
-  const adminName = localStorage.getItem('nama_lengkap') || 'Admin Outlet';
+  const [roleFilter, setRoleFilter] = useState('SEMUA'); // SEMUA | KASIR | ADMIN | OWNER
+  const [typeFilter, setTypeFilter] = useState('SEMUA'); // SEMUA | MASUK | KELUAR
+  const [searchQuery, setSearchQuery] = useState('');
 
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
@@ -77,389 +89,269 @@ export default function AdminTransaksi() {
     return 'toko_123';
   };
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const currentOwnerId = await getActiveOwnerId();
-      const now = new Date();
-
-      let query = supabase
-        .from('transactions')
-        .select('*')
-        .eq('owner_id', currentOwnerId)
-        .order('created_at', { ascending: false });
-
-      if (activeFilter === 'Hari Ini') {
-        const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-        query = query.gte('created_at', startOfDay);
-      } else if (activeFilter === 'Bulan Ini') {
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-        query = query.gte('created_at', startOfMonth);
-      }
-
-      const [{ data: txData, error: txError }, { data: shiftData }] = await Promise.all([
-        query,
-        supabase
-          .from('cashier_shifts')
-          .select('*')
-          .eq('owner_id', currentOwnerId)
-          .order('opened_at', { ascending: false })
-          .limit(6),
-      ]);
-
-      if (txError) throw txError;
-
-      setTransactions(txData || []);
-      setShifts(shiftData || []);
-    } catch (err) {
-      console.error('Gagal memuat transaksi & shift:', err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, [activeFilter]);
+    const loadData = async () => {
+      setLoading(true);
+      try {
+        const ownerId = await getActiveOwnerId();
+        const [{ data: txData }, { data: profData }] = await Promise.all([
+          supabase
+            .from('transactions')
+            .select('*')
+            .eq('owner_id', ownerId)
+            .order('created_at', { ascending: false }),
+          supabase.from('profiles').select('id, full_name, username, role').eq('owner_id', ownerId),
+        ]);
 
-  const handleSaveExpense = async (e) => {
-    e.preventDefault();
-    const amountVal = parseRupiahNumber(expenseAmount);
-    if (amountVal <= 0 || !expenseDesc.trim()) {
-      alert('Mohon isi nominal dan keterangan pengeluaran operasional!');
-      return;
+        setTransactions(txData || []);
+        setProfiles(profData || []);
+      } catch (err) {
+        console.error('Gagal memuat transaksi per role:', err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadData();
+  }, []);
+
+  const resolveTxRole = (tx) => {
+    const masked = maskSensitiveOwnerExpense(tx);
+    if (masked.isMasked) return 'OWNER';
+
+    const actorName = (tx.cashier_name || '').trim().toLowerCase();
+    const matchedProfile = profiles.find((p) => {
+      const pName = (p.full_name || p.username || '').trim().toLowerCase();
+      return pName && pName === actorName;
+    });
+
+    if (matchedProfile?.role) {
+      return matchedProfile.role.toUpperCase();
     }
 
-    setSubmittingExpense(true);
-    try {
-      const currentOwnerId = await getActiveOwnerId();
-
-      const payload = {
-        owner_id: currentOwnerId,
-        cashier_name: `${adminName} (Admin)`,
-        type: 'Keluar',
-        total_amount: amountVal,
-        total_pay: amountVal,
-        notes: expenseDesc.trim(),
-        transaction_code: `ADM-EXP-${Math.floor(1000 + Math.random() * 9000)}`,
-        created_at: new Date().toISOString(),
-      };
-
-      const { error } = await supabase.from('transactions').insert([payload]);
-      if (error) throw error;
-
-      alert('Pengeluaran operasional berhasil dicatat!');
-      setShowExpenseModal(false);
-      setExpenseAmount('');
-      setExpenseDesc('');
-      await fetchData();
-    } catch (err) {
-      alert('Gagal mencatat pengeluaran: ' + err.message);
-    } finally {
-      setSubmittingExpense(false);
-    }
+    const tipe = (tx.type || 'Masuk').toLowerCase();
+    if (tipe === 'keluar' || tipe === 'pengeluaran') return 'OWNER';
+    return 'KASIR';
   };
+
+  const enrichedTx = transactions.map((tx) => {
+    const actorRole = resolveTxRole(tx);
+    const maskInfo = maskSensitiveOwnerExpense(tx);
+    return {
+      ...tx,
+      actorRole,
+      maskInfo,
+    };
+  });
+
+  const filteredTx = enrichedTx.filter((tx) => {
+    if (roleFilter !== 'SEMUA' && tx.actorRole !== roleFilter) return false;
+    const isOut = (tx.type || 'Masuk').toLowerCase() === 'keluar';
+    if (typeFilter === 'MASUK' && isOut) return false;
+    if (typeFilter === 'KELUAR' && !isOut) return false;
+
+    if (searchQuery.trim() !== '') {
+      const q = searchQuery.toLowerCase();
+      const actor = tx.maskInfo.isMasked ? 'owner' : (tx.cashier_name || '').toLowerCase();
+      const title = tx.maskInfo.title.toLowerCase();
+      return actor.includes(q) || title.includes(q);
+    }
+    return true;
+  });
+
+  const totalMasuk = filteredTx
+    .filter((t) => (t.type || 'Masuk').toLowerCase() !== 'keluar')
+    .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+
+  const totalKeluar = filteredTx
+    .filter((t) => (t.type || 'Masuk').toLowerCase() === 'keluar')
+    .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
 
   const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
-  const countMasuk = transactions.filter((t) => (t.type || 'Masuk') === 'Masuk').length;
-  const countKeluar = transactions.filter((t) => t.type === 'Keluar').length;
-
   return (
-    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
-      {/* HEADER */}
-      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
-        <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
+    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased">
+      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10">
+        <div className="h-12 lg:h-16 flex items-center justify-between max-w-6xl mx-auto">
           <button
             type="button"
-            onClick={() => navigate(-1)}
-            className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-slate-700 hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer shrink-0 border-0 bg-transparent"
+            onClick={() => navigate('/admin-dashboard')}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-200/60 bg-transparent border-0 cursor-pointer"
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={18} />
           </button>
-
-          <h1 className="text-[11px] lg:text-sm font-bold uppercase tracking-wider text-[#181b2b] absolute left-1/2 -translate-x-1/2 truncate max-w-[200px] text-center">
-            Pantau Kasir &amp; Shift
+          <h1 className="text-xs lg:text-sm font-bold uppercase tracking-wider text-[#181b2b]">
+            Laporan Transaksi Per Role
           </h1>
-
-          <button
-            type="button"
-            onClick={fetchData}
-            className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-[#01a684] hover:bg-emerald-50 rounded-full transition-colors cursor-pointer shrink-0 border-0 bg-transparent"
-            title="Refresh Data"
-          >
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-          </button>
+          <div className="w-9" />
         </div>
       </header>
 
-      {/* MAIN */}
-      <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col gap-3 lg:gap-6">
-        {/* HERO BANNER */}
-        <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-7 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <span className="text-[9px] lg:text-xs font-bold text-emerald-300 uppercase tracking-widest flex items-center gap-1.5">
-              <Receipt size={12} /> MONITORING OPERASIONAL KASIR
-            </span>
-            <h2 className="text-sm lg:text-2xl font-black tracking-tight mt-0.5">Transaksi Harian &amp; Status Shift</h2>
-            <p className="text-[10px] lg:text-xs text-slate-300 mt-1">
-              Pantau arus transaksi kasir, status laci shift, dan catat pengeluaran belanja operasional harian.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowExpenseModal(true)}
-            className="bg-rose-500 hover:bg-rose-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border-0 shadow-sm shrink-0"
-          >
-            <ArrowDownRight size={15} /> Catat Pengeluaran Operasional
-          </button>
+      <main className="p-3 lg:p-8 max-w-6xl mx-auto flex flex-col gap-4">
+        <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-3xl p-5 lg:p-7 shadow-md flex flex-col gap-2">
+          <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1.5">
+            <ReceiptText size={13} /> PENGAWASAN ARUS KAS &amp; ROLE
+          </span>
+          <h2 className="text-base lg:text-xl font-black">Monitor Transaksi Masuk &amp; Keluar</h2>
+          <p className="text-xs text-slate-300">
+            Filter transaksi berdasarkan role pelaku. Pengeluaran internal khusus Owner ditampilkan dalam kode unik terenkripsi.
+          </p>
         </div>
 
-        {/* RINGKASAN JUMLAH TRANSAKSI & SHIFT */}
-        <div className="grid grid-cols-3 gap-2.5 lg:gap-4">
-          <div className="bg-white/85 rounded-2xl p-3.5 border border-white shadow-2xs">
-            <span className="text-[9px] font-bold text-[#86899B] uppercase block">Penjualan Masuk</span>
-            <strong className="text-lg lg:text-2xl font-black text-[#01a684]">{countMasuk}</strong>
-            <span className="text-[9px] text-slate-500 block">Transaksi</span>
+        {/* FILTER ROLE & TIPE TRANSAKSI */}
+        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {['SEMUA', 'KASIR', 'ADMIN', 'OWNER'].map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRoleFilter(r)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border-0 cursor-pointer ${
+                  roleFilter === r
+                    ? 'bg-[#01A684] text-white shadow-2xs'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                Role: {r}
+              </button>
+            ))}
           </div>
-          <div className="bg-white/85 rounded-2xl p-3.5 border border-white shadow-2xs">
-            <span className="text-[9px] font-bold text-[#86899B] uppercase block">Kas Keluar</span>
-            <strong className="text-lg lg:text-2xl font-black text-rose-600">{countKeluar}</strong>
-            <span className="text-[9px] text-slate-500 block">Pengeluaran</span>
-          </div>
-          <div className="bg-white/85 rounded-2xl p-3.5 border border-white shadow-2xs">
-            <span className="text-[9px] font-bold text-[#86899B] uppercase block">Shift Aktif</span>
-            <strong className="text-lg lg:text-2xl font-black text-[#181b2b]">
-              {shifts.filter((s) => s.status === 'OPEN').length}
-            </strong>
-            <span className="text-[9px] text-slate-500 block">Laci Kasir</span>
-          </div>
-        </div>
 
-        {/* MONITOR SHIFT KASIR */}
-        <section className="bg-white/85 rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white shadow-xs flex flex-col gap-3">
-          <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
-            <Clock size={14} className="text-[#01a684]" /> Log Buka / Tutup Shift Kasir
-          </h3>
-
-          {shifts.length === 0 ? (
-            <p className="text-xs text-[#86899B] py-3 text-center">Belum ada catatan shift kasir.</p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {shifts.map((s) => (
-                <div
-                  key={s.id}
-                  className="bg-[#F1F2F6] rounded-xl p-3 border border-[#E9EBED] flex items-center justify-between text-xs"
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex gap-1.5">
+              {['SEMUA', 'MASUK', 'KELUAR'].map((tp) => (
+                <button
+                  key={tp}
+                  type="button"
+                  onClick={() => setTypeFilter(tp)}
+                  className={`px-3 py-2 rounded-xl text-[11px] font-bold border-0 cursor-pointer ${
+                    typeFilter === tp ? 'bg-[#181b2b] text-white' : 'bg-gray-50 text-gray-600'
+                  }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                        s.status === 'OPEN' ? 'bg-emerald-100 text-[#01a684]' : 'bg-slate-200 text-slate-500'
-                      }`}
-                    >
-                      {s.status === 'OPEN' ? <Unlock size={15} /> : <Lock size={15} />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-[#181b2b] truncate">{s.cashier_name || 'Kasir'}</p>
-                      <p className="text-[10px] text-[#86899B]">Modal: Rp {formatRp(s.opening_balance)}</p>
-                      {s.notes && <p className="text-[9px] text-slate-600 truncate">{s.notes}</p>}
-                    </div>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${
-                      s.status === 'OPEN' ? 'bg-emerald-100 text-[#01a684]' : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {s.status}
-                  </span>
-                </div>
+                  {tp}
+                </button>
               ))}
             </div>
-          )}
-        </section>
 
-        {/* FILTER PERIODE */}
-        <div className="flex gap-2">
-          {['Hari Ini', 'Bulan Ini', 'Semua'].map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setActiveFilter(f)}
-              className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer border-0 transition-all ${
-                activeFilter === f
-                  ? 'bg-[#181b2b] text-white shadow-2xs'
-                  : 'bg-white text-[#86899B] border border-[#E9EBED]'
-              }`}
-            >
-              {f}
-            </button>
-          ))}
+            <div className="relative flex-1">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama kasir, invoice, atau kode unik..."
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-8 pr-3 py-2 text-xs outline-none focus:border-[#01A684]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+            <div className="bg-emerald-50/70 rounded-xl p-3 border border-emerald-100">
+              <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Pemasukan Filter</span>
+              <strong className="text-sm font-black text-[#01A684]">Rp {formatRp(totalMasuk)}</strong>
+            </div>
+            <div className="bg-rose-50/70 rounded-xl p-3 border border-rose-100">
+              <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Pengeluaran Filter</span>
+              <strong className="text-sm font-black text-rose-600">Rp {formatRp(totalKeluar)}</strong>
+            </div>
+          </div>
         </div>
 
-        {/* TABEL TRANSAKSI HARIAN */}
-        <section className="bg-white/85 rounded-2xl lg:rounded-3xl border border-white shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left min-w-[700px]">
-              <thead className="bg-slate-50 border-b border-[#E9EBED] text-[11px] text-[#86899B]">
-                <tr>
-                  <th className="p-4">No. Invoice / Kode</th>
-                  <th className="p-4">Waktu</th>
-                  <th className="p-4">Pelaku / Keterangan</th>
-                  <th className="p-4">Metode</th>
-                  <th className="p-4 text-right">Nominal</th>
-                  <th className="p-4 text-center">Bukti</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E9EBED] text-xs">
-                {loading ? (
-                  <tr>
-                    <td colSpan="6" className="p-8 text-center text-[#86899B]">
-                      Memuat riwayat transaksi...
-                    </td>
-                  </tr>
-                ) : transactions.length === 0 ? (
-                  <tr>
-                    <td colSpan="6" className="p-8 text-center text-[#86899B]">
-                      Belum ada transaksi tercatat pada periode ini.
-                    </td>
-                  </tr>
-                ) : (
-                  transactions.map((tx, idx) => {
-                    const isMasuk = (tx.type || 'Masuk') === 'Masuk';
-                    const amt = Number(tx.total_pay ?? tx.total_amount ?? 0);
-                    return (
-                      <tr key={tx.id || idx} className="hover:bg-slate-50 transition-colors">
-                        <td className="p-4 font-mono font-bold text-[#181b2b]">
-                          {tx.invoice_no || tx.transaction_code || `TRX-${idx + 1}`}
-                        </td>
-                        <td className="p-4 text-[#86899B]">
-                          {tx.created_at ? tx.created_at.replace('T', ' ').substring(0, 16) : '-'}
-                        </td>
-                        <td className="p-4">
-                          <span className="font-bold text-[#181b2b] block">{tx.cashier_name || 'Kasir'}</span>
-                          {tx.notes && <span className="text-[10px] text-[#86899B]">{tx.notes}</span>}
-                        </td>
-                        <td className="p-4 uppercase text-[10px] font-bold text-slate-600">
-                          {tx.payment_method || (isMasuk ? 'CASH' : 'KAS KELUAR')}
-                        </td>
-                        <td
-                          className={`p-4 text-right font-black tabular-nums ${
-                            isMasuk ? 'text-[#01a684]' : 'text-rose-600'
+        {/* DAFTAR TRANSAKSI */}
+        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs space-y-2.5">
+          {loading ? (
+            <p className="text-xs text-gray-400 text-center py-8">Memuat data transaksi...</p>
+          ) : filteredTx.length === 0 ? (
+            <p className="text-xs text-gray-400 text-center py-8">Tidak ada transaksi sesuai filter.</p>
+          ) : (
+            filteredTx.map((tx, idx) => {
+              const isOut = (tx.type || 'Masuk').toLowerCase() === 'keluar';
+              const amount = Number(tx.total_amount ?? tx.total_pay ?? 0);
+
+              return (
+                <div
+                  key={tx.id || idx}
+                  className="p-3.5 rounded-2xl bg-[#F9FAFB] border border-gray-100 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        tx.maskInfo.isMasked
+                          ? 'bg-slate-200 text-slate-700'
+                          : isOut
+                          ? 'bg-rose-100 text-rose-600'
+                          : 'bg-emerald-100 text-[#01A684]'
+                      }`}
+                    >
+                      {tx.maskInfo.isMasked ? (
+                        <Lock size={16} />
+                      ) : isOut ? (
+                        <ArrowUpRight size={16} />
+                      ) : (
+                        <ArrowDownLeft size={16} />
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-bold text-[#181b2b] truncate">
+                          {tx.maskInfo.title}
+                        </span>
+                        <span
+                          className={`text-[9px] font-extrabold px-2 py-0.5 rounded ${
+                            tx.actorRole === 'OWNER'
+                              ? 'bg-slate-200 text-slate-700'
+                              : tx.actorRole === 'ADMIN'
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-emerald-100 text-[#01A684]'
                           }`}
                         >
-                          {isMasuk ? '+ ' : '- '}Rp {formatRp(amt)}
-                        </td>
-                        <td className="p-4 text-center">
-                          {tx.receipt_url ? (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedReceipt(tx.receipt_url)}
-                              className="inline-flex items-center gap-1 bg-emerald-50 text-[#01a684] px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer border-0"
-                            >
-                              <ImageIcon size={13} /> Lihat
-                            </button>
-                          ) : (
-                            <span className="text-slate-400 text-[10px] italic">-</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                          {tx.actorRole}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {tx.maskInfo.isMasked ? (
+                          <span className="inline-flex items-center gap-1 text-slate-500 font-mono">
+                            <ShieldAlert size={11} /> Transaksi Privat Owner ({tx.maskInfo.badge})
+                          </span>
+                        ) : (
+                          <>
+                            Pelaku: <strong>{tx.cashier_name || 'Kasir'}</strong> •{' '}
+                            {tx.payment_method || 'Cash'}
+                          </>
+                        )}
+                      </p>
+
+                      <span className="text-[10px] text-gray-400 block mt-0.5">
+                        {tx.created_at
+                          ? new Date(tx.created_at).toLocaleString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '-'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`text-sm font-black ${
+                        isOut ? 'text-rose-600' : 'text-[#01A684]'
+                      }`}
+                    >
+                      {isOut ? '- ' : '+ '}Rp {formatRp(amount)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
       </main>
-
-      {/* MODAL CATAT PENGELUARAN OPERASIONAL */}
-      {showExpenseModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl text-xs">
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="font-bold uppercase text-[#181b2b]">Catat Pengeluaran Operasional</h3>
-              <button
-                type="button"
-                onClick={() => setShowExpenseModal(false)}
-                className="bg-transparent border-0 text-slate-400 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={handleSaveExpense} className="flex flex-col gap-3">
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Nominal Biaya (Rp)</label>
-                <input
-                  type="text"
-                  placeholder="Contoh: 150.000"
-                  value={expenseAmount}
-                  onChange={(e) => setExpenseAmount(formatRupiahInput(e.target.value))}
-                  className="w-full bg-[#F1F2F6] rounded-xl p-3 font-bold outline-none"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">
-                  Keterangan Belanja / Operasional
-                </label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Beli galon air & tisu outlet"
-                  value={expenseDesc}
-                  onChange={(e) => setExpenseDesc(e.target.value)}
-                  className="w-full bg-[#F1F2F6] rounded-xl p-3 font-medium outline-none"
-                  required
-                />
-              </div>
-              <div className="flex gap-2 mt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowExpenseModal(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-[#E9EBED] bg-white font-bold cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingExpense}
-                  className="flex-1 py-2.5 rounded-xl bg-[#01a684] text-white font-bold border-0 cursor-pointer"
-                >
-                  {submittingExpense ? 'Menyimpan...' : 'Simpan'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL LIHAT BUKTI STRUK */}
-      {selectedReceipt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">Bukti Nota / Struk</h3>
-              <button
-                type="button"
-                onClick={() => setSelectedReceipt(null)}
-                className="text-[#86899B] cursor-pointer border-0 bg-transparent"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="w-full h-64 bg-slate-100 rounded-2xl overflow-hidden flex items-center justify-center border border-[#E9EBED]">
-              <img src={selectedReceipt} alt="Bukti Nota" className="w-full h-full object-contain" />
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedReceipt(null)}
-              className="w-full py-2.5 bg-[#01a684] text-white text-xs font-bold rounded-xl cursor-pointer border-0"
-            >
-              Tutup
-            </button>
-          </div>
-        </div>
-      )}
 
       <AdminBottomNav />
     </div>
