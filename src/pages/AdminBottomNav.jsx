@@ -40,28 +40,29 @@ export default function AdminBottomNav() {
     }
   };
 
+  const handleGo = (path) => {
+    if (location.pathname !== path) {
+      navigate(path);
+    }
+  };
+
   return (
     <>
       <style>{`
         @media (min-width: 768px) {
-          body:has(.admin-sidebar-active) #root > div {
-            padding-left: 14rem !important;
-            padding-bottom: 2rem !important;
-          }
-          body:has(.admin-sidebar-active) #root > div > header > div,
-          body:has(.admin-sidebar-active) #root > div > main {
-            max-width: 100% !important;
+          body:has(.admin-sidebar-active) {
+            padding-left: 14rem;
           }
         }
         @media (min-width: 1024px) {
-          body:has(.admin-sidebar-active) #root > div {
-            padding-left: 16rem !important;
+          body:has(.admin-sidebar-active) {
+            padding-left: 16rem;
           }
         }
       `}</style>
 
       {/* MOBILE BOTTOM BAR */}
-      <nav className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md bg-white/85 backdrop-blur-xl border border-white/60 z-50 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-1.5">
+      <nav className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md bg-white/90 backdrop-blur-xl border border-white/60 z-50 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-1.5">
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
@@ -69,12 +70,14 @@ export default function AdminBottomNav() {
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === item.path || location.pathname.startsWith(item.path + '/');
+            const isActive =
+              location.pathname === item.path || location.pathname.startsWith(item.path + '/');
 
             return (
               <button
                 key={item.path}
-                onClick={() => navigate(item.path)}
+                type="button"
+                onClick={() => handleGo(item.path)}
                 className={`flex flex-col items-center justify-center shrink-0 w-[20%] py-2 px-1 rounded-2xl transition-colors duration-200 cursor-pointer select-none border-0 ${
                   isActive
                     ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/20 font-bold'
@@ -102,8 +105,12 @@ export default function AdminBottomNav() {
             <Store size={18} />
           </div>
           <div className="min-w-0">
-            <h2 className="text-xs lg:text-sm font-black tracking-wider uppercase truncate">POS Titik Jual</h2>
-            <span className="text-[10px] text-emerald-400 font-bold block truncate">Panel Operasional Admin</span>
+            <h2 className="text-xs lg:text-sm font-black tracking-wider uppercase truncate">
+              POS Titik Jual
+            </h2>
+            <span className="text-[10px] text-emerald-400 font-bold block truncate">
+              Panel Operasional Admin
+            </span>
           </div>
         </div>
 
@@ -113,19 +120,24 @@ export default function AdminBottomNav() {
           </span>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === item.path || location.pathname.startsWith(item.path + '/');
+            const isActive =
+              location.pathname === item.path || location.pathname.startsWith(item.path + '/');
 
             return (
               <button
                 key={item.path}
-                onClick={() => navigate(item.path)}
+                type="button"
+                onClick={() => handleGo(item.path)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-200 cursor-pointer text-left border-0 ${
                   isActive
                     ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/25'
                     : 'text-slate-300 hover:bg-white/10 hover:text-white bg-transparent'
                 }`}
               >
-                <Icon size={17} className={isActive ? 'text-white shrink-0' : 'text-emerald-400 shrink-0'} />
+                <Icon
+                  size={17}
+                  className={isActive ? 'text-white shrink-0' : 'text-emerald-400 shrink-0'}
+                />
                 <span className="truncate">{item.fullLabel}</span>
               </button>
             );
@@ -134,6 +146,7 @@ export default function AdminBottomNav() {
 
         <div className="p-3.5 border-t border-white/10 bg-black/20 shrink-0 flex flex-col gap-1.5">
           <button
+            type="button"
             onClick={() => navigate('/login')}
             className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 py-2 px-3 rounded-xl text-[11px] font-bold transition-all cursor-pointer border-0"
           >

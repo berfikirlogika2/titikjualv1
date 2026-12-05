@@ -77,6 +77,9 @@ export default function App() {
         <Route path="/admin/bahan" element={<AdminBahan />} />
         <Route path="/admin/diskon" element={<AdminDiskon />} />
         <Route path="/admin/transaksi" element={<AdminTransaksi />} />
+        <Route path="/admin/staf" element={<AdminStaf />} />
+        <Route path="/admin/pengaturan" element={<AdminPengaturan />} />
+
 
         {/* Cashier Routes */}
         <Route path="/kasir" element={<CashierDashboard />} />
