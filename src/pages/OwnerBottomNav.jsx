@@ -1,16 +1,17 @@
 import React, { useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { 
-  LayoutGrid, 
-  BarChart3, 
-  Users, 
-  Percent, 
-  Boxes, 
-  Package, 
+import {
+  LayoutGrid,
+  BarChart3,
+  Users,
+  Percent,
+  Boxes,
+  Package,
   Receipt,
+  Calculator,
   Settings,
   Store,
-  LogOut
+  LogOut,
 } from 'lucide-react';
 
 export default function OwnerBottomNav() {
@@ -21,6 +22,7 @@ export default function OwnerBottomNav() {
   const navItems = [
     { label: 'Dashboard', fullLabel: 'Dashboard Utama', icon: LayoutGrid, path: '/owner-dashboard' },
     { label: 'Laporan', fullLabel: 'Laporan & Analitik', icon: BarChart3, path: '/owner/laporan' },
+    { label: 'Estimasi', fullLabel: 'Estimasi Pengeluaran', icon: Calculator, path: '/owner/estimasi-pengeluaran' },
     { label: 'Pajak', fullLabel: 'Pajak & Biaya', icon: Receipt, path: '/owner/pajak' },
     { label: 'Staf', fullLabel: 'Manajemen Staf', icon: Users, path: '/owner/staf' },
     { label: 'Diskon', fullLabel: 'Diskon & Promo', icon: Percent, path: '/owner/diskon' },
@@ -68,7 +70,7 @@ export default function OwnerBottomNav() {
       {/* 1. MODE MOBILE (< 768px): FLOATING BOTTOM BAR ASLI (TIDAK BERUBAH SAMA SEKALI) */}
       {/* ========================================================================= */}
       <nav className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md bg-white/85 backdrop-blur-xl border border-white/60 z-50 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-1.5 transition-all duration-300">
-        <div 
+        <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
           className="flex items-center overflow-x-auto no-scrollbar"
@@ -81,14 +83,18 @@ export default function OwnerBottomNav() {
               <button
                 key={item.path}
                 onClick={() => navigate(item.path)}
-                className={`flex flex-col items-center justify-center shrink-0 w-[20%] py-2 px-1 rounded-2xl transition-colors duration-200 cursor-pointer select-none ${
-                  isActive 
-                    ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/20 font-bold' 
-                    : 'text-[#86899B] hover:text-[#26293A] hover:bg-slate-100/50'
+                className={`flex flex-col items-center justify-center shrink-0 w-[20%] py-2 px-1 rounded-2xl transition-colors duration-200 cursor-pointer select-none border-0 ${
+                  isActive
+                    ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/20 font-bold'
+                    : 'text-[#86899B] hover:text-[#26293A] hover:bg-slate-100/50 bg-transparent'
                 }`}
               >
                 <Icon size={18} />
-                <span className={`text-[10px] tracking-tight mt-1 truncate w-full text-center ${isActive ? 'text-white font-semibold' : 'text-[#86899B]'}`}>
+                <span
+                  className={`text-[10px] tracking-tight mt-1 truncate w-full text-center ${
+                    isActive ? 'text-white font-semibold' : 'text-[#86899B]'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>
@@ -101,7 +107,6 @@ export default function OwnerBottomNav() {
       {/* 2. MODE TABLET & DESKTOP (>= 768px): SIDEBAR VERTIKAL DI SAMPING KIRI     */}
       {/* ========================================================================= */}
       <aside className="owner-sidebar-active hidden md:flex flex-col fixed top-0 left-0 bottom-0 w-56 lg:w-64 bg-[#181b2b] text-white z-40 border-r border-white/10 shadow-2xl select-none">
-        
         {/* Header Identitas Sidebar */}
         <div className="h-16 px-5 flex items-center gap-3 border-b border-white/10 shrink-0">
           <div className="w-9 h-9 rounded-xl bg-[#01A684] flex items-center justify-center text-white shadow-md shadow-[#01A684]/30 shrink-0">
@@ -113,7 +118,7 @@ export default function OwnerBottomNav() {
           </div>
         </div>
 
-        {/* Daftar Menu Navigasi Vertikal (Semua 8 Menu Langsung Terlihat Tanpa Perlu Geser) */}
+        {/* Daftar Menu Navigasi Vertikal (Semua 9 Menu Langsung Terlihat Tanpa Perlu Geser) */}
         <div className="flex-1 overflow-y-auto py-4 px-3 flex flex-col gap-1">
           <span className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400 px-3 mb-1.5">
             Navigasi Modul
@@ -126,10 +131,10 @@ export default function OwnerBottomNav() {
               <button
                 key={item.path}
                 onClick={() => navigate(item.path)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-200 cursor-pointer text-left ${
-                  isActive 
-                    ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/25' 
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-200 cursor-pointer text-left border-0 ${
+                  isActive
+                    ? 'bg-[#01A684] text-white shadow-md shadow-[#01A684]/25'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white bg-transparent'
                 }`}
               >
                 <Icon size={17} className={isActive ? 'text-white shrink-0' : 'text-emerald-400 shrink-0'} />
@@ -143,13 +148,12 @@ export default function OwnerBottomNav() {
         <div className="p-3.5 border-t border-white/10 bg-black/20 shrink-0 flex flex-col gap-1.5">
           <button
             onClick={() => navigate('/login')}
-            className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 py-2 px-3 rounded-xl text-[11px] font-bold transition-all cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 py-2 px-3 rounded-xl text-[11px] font-bold transition-all cursor-pointer border-0"
           >
             <LogOut size={13} />
             <span>Keluar Sesi</span>
           </button>
         </div>
-
       </aside>
     </>
   );

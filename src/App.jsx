@@ -24,6 +24,7 @@ import OwnerBahan from './pages/OwnerBahan';
 import OwnerProduk from './pages/OwnerProduk';
 import OwnerPengaturan from './pages/OwnerPengaturan';
 import OwnerSemuaTransaksi from './pages/OwnerSemuaTransaksi';
+import OwnerEstimasiPengeluaran from './pages/OwnerEstimasiPengeluaran';
 
 // Halaman Admin (Terpisah Per Modul)
 import AdminDashboard from './pages/AdminDashboard';
@@ -68,6 +69,7 @@ export default function App() {
         <Route path="/owner/produk" element={<OwnerProduk />} />
         <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
         <Route path="/owner/transaksi" element={<OwnerSemuaTransaksi />} />
+        <Route path="/owner/estimasi-pengeluaran" element={<OwnerEstimasiPengeluaran />} />
 
         {/* Admin Routes */}
         <Route path="/admin-dashboard" element={<AdminDashboard />} />

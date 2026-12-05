@@ -15,11 +15,12 @@ import {
   ChevronRight,
   Sparkles,
   RefreshCw,
+  Calculator,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
-export default function OwnerDashboard() {
+export default function OwnerDashboardPage() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Bulan');
   const [loading, setLoading] = useState(true);
@@ -28,6 +29,12 @@ export default function OwnerDashboard() {
   const [ownerProfile, setOwnerProfile] = useState({
     name: localStorage.getItem('nama_lengkap') || 'Memuat...',
     initials: 'OW',
+  });
+
+  const [monthlyEstimate, setMonthlyEstimate] = useState({
+    total: 0,
+    gajiDanKomisi: 0,
+    operasionalTetap: 0,
   });
 
   const [dashboardData, setDashboardData] = useState({
@@ -144,7 +151,7 @@ export default function OwnerDashboard() {
       const now = new Date();
       let txQuery = supabase
         .from('transactions')
-        .select('total_amount, total_pay, type, created_at')
+        .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
         .eq('owner_id', currentOwnerId);
 
       if (activeFilter === 'Minggu') {
@@ -158,14 +165,26 @@ export default function OwnerDashboard() {
         txQuery = txQuery.gte('created_at', startOfYear);
       }
 
+      const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
       const [
         { data: txs },
+        { data: monthlyTxs },
+        { data: staffData },
+        { data: estData },
         { count: prodCount },
         { count: bahanCount },
         { count: diskonCount },
         { count: stafCount },
       ] = await Promise.all([
         txQuery,
+        supabase
+          .from('transactions')
+          .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
+          .eq('owner_id', currentOwnerId)
+          .gte('created_at', startOfCurrentMonth),
+        supabase.from('profiles').select('*').eq('owner_id', currentOwnerId),
+        supabase.from('monthly_expense_estimates').select('*').eq('owner_id', currentOwnerId).maybeSingle(),
         supabase.from('products').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
         supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
         supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
@@ -188,6 +207,53 @@ export default function OwnerDashboard() {
       });
 
       const netSaldo = totalOmzet - totalKeluar;
+
+      // Hitung Estimasi Pengeluaran Bulanan (Gaji + Komisi Bulan Berjalan + Listrik/Maintenance/Sewa/dll)
+      const validMonthlySales = (monthlyTxs || []).filter(
+        (t) => (t.type || 'Masuk').toLowerCase() !== 'keluar'
+      );
+
+      let sumGajiKomisi = 0;
+      (staffData || []).forEach((st) => {
+        const gaji =
+          Number(st.gaji_pokok || 0) + Number(st.uang_makan || 0) + Number(st.tunjangan || 0);
+        const sName = (st.full_name || st.username || '').trim().toLowerCase();
+        const role = (st.role || 'kasir').toLowerCase();
+
+        const achieved = validMonthlySales
+          .filter((t) => {
+            if (role === 'owner' || role === 'admin') return true;
+            return (
+              (t.cashier_name || '').trim().toLowerCase() === sName ||
+              (t.staff_helper || '').trim().toLowerCase() === sName
+            );
+          })
+          .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+
+        const target = Number(st.target_omzet || 5000000);
+        const rate = Number(st.komisi_persen ?? 2);
+        const wajibTarget = st.wajib_target !== false;
+        const komisi =
+          achieved > 0 && (!wajibTarget || achieved >= target)
+            ? Math.round((achieved * rate) / 100)
+            : 0;
+
+        sumGajiKomisi += gaji + komisi;
+      });
+
+      const operasionalTetap = estData
+        ? Number(estData.listrik_air || 0) +
+          Number(estData.sewa_tempat || 0) +
+          Number(estData.internet_wifi || 0) +
+          Number(estData.maintenance || 0) +
+          Number(estData.lainnya || 0)
+        : 0;
+
+      setMonthlyEstimate({
+        total: sumGajiKomisi + operasionalTetap,
+        gajiDanKomisi: sumGajiKomisi,
+        operasionalTetap,
+      });
 
       setDashboardData((prev) => ({
         ...prev,
@@ -353,6 +419,41 @@ export default function OwnerDashboard() {
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
                 </div>
                 <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD ESTIMASI PENGELUARAN BULANAN */}
+          <div
+            onClick={() => navigate('/owner/estimasi-pengeluaran')}
+            className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white/90 shadow-xs cursor-pointer hover:border-[#01a684] transition-all flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-[#86899B] flex items-center gap-1.5">
+                  <Calculator size={12} className="text-rose-500" /> ESTIMASI PENGELUARAN BULANAN
+                </span>
+                <h3 className="text-lg lg:text-2xl font-black text-[#181b2b] tabular-nums mt-0.5">
+                  {loading ? '...' : `Rp ${formatRp(monthlyEstimate.total)}`}
+                </h3>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-[11px] font-bold flex items-center gap-1 shrink-0">
+                Detail &amp; Atur <ChevronRight size={13} />
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E9EBED] text-xs">
+              <div className="bg-[#F1F2F6] rounded-xl p-2.5">
+                <span className="text-[9px] font-bold uppercase text-[#86899B] block">Gaji &amp; Komisi Tim</span>
+                <strong className="text-xs text-[#181b2b] tabular-nums">
+                  Rp {formatRp(monthlyEstimate.gajiDanKomisi)}
+                </strong>
+              </div>
+              <div className="bg-[#F1F2F6] rounded-xl p-2.5">
+                <span className="text-[9px] font-bold uppercase text-[#86899B] block">Listrik, Sewa &amp; Maintenance</span>
+                <strong className="text-xs text-[#181b2b] tabular-nums">
+                  Rp {formatRp(monthlyEstimate.operasionalTetap)}
+                </strong>
               </div>
             </div>
           </div>
