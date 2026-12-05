@@ -15,16 +15,32 @@ import {
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
-const formatRupiah = (val) => {
+// Memformat angka apa pun (contoh: 1000590 atau "1.000.590") menjadi "1.000.590"
+const formatDotsNumber = (val) => {
   if (val === undefined || val === null || val === '') return '';
-  const num = Math.round(Number(val));
-  if (isNaN(num)) return '';
-  return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const digitsOnly = String(val).replace(/\D/g, '');
+  if (!digitsOnly) return '';
+  return Number(digitsOnly).toLocaleString('id-ID');
 };
 
-const parseRupiah = (str) => {
-  if (!str) return 0;
-  return parseInt(str.toString().replace(/\./g, ''), 10) || 0;
+const parseDotsNumber = (val) => {
+  if (val === undefined || val === null || val === '') return 0;
+  const digitsOnly = String(val).replace(/\D/g, '');
+  return digitsOnly ? parseInt(digitsOnly, 10) : 0;
+};
+
+const getPeriodStartDate = (periodType) => {
+  const now = new Date();
+  const mode = (periodType || 'bulanan').toLowerCase();
+  if (mode === 'harian') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  }
+  if (mode === 'mingguan') {
+    const day = now.getDay();
+    const diffToMonday = day === 0 ? 6 : day - 1;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday, 0, 0, 0, 0);
+  }
+  return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
 };
 
 export default function OwnerEstimasiPengeluaran() {
@@ -32,18 +48,16 @@ export default function OwnerEstimasiPengeluaran() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Otomatis dari database staf & transaksi
   const [totalGajiTim, setTotalGajiTim] = useState(0);
-  const [totalKomisiBulanIni, setTotalKomisiBulanIni] = useState(0);
+  const [totalSisaKomisi, setTotalSisaKomisi] = useState(0);
   const [omzetBulanIni, setOmzetBulanIni] = useState(0);
   const [staffBreakdown, setStaffBreakdown] = useState([]);
 
-  // Komponen biaya tetap & maintenance bulanan
-  const [listrikAir, setListrikAir] = useState('0');
-  const [sewaTempat, setSewaTempat] = useState('0');
-  const [internetWifi, setInternetWifi] = useState('0');
-  const [maintenance, setMaintenance] = useState('0');
-  const [lainnya, setLainnya] = useState('0');
+  const [listrikAir, setListrikAir] = useState('');
+  const [sewaTempat, setSewaTempat] = useState('');
+  const [internetWifi, setInternetWifi] = useState('');
+  const [maintenance, setMaintenance] = useState('');
+  const [lainnya, setLainnya] = useState('');
   const [catatan, setCatatan] = useState('');
 
   const getActiveOwnerId = async () => {
@@ -82,15 +96,20 @@ export default function OwnerEstimasiPengeluaran() {
         const now = new Date();
         const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
 
-        const [{ data: staffData }, { data: txData }, { data: estData }] = await Promise.all([
-          supabase.from('profiles').select('*').eq('owner_id', ownerId),
-          supabase.from('transactions').select('*').eq('owner_id', ownerId).gte('created_at', firstDay),
-          supabase.from('monthly_expense_estimates').select('*').eq('owner_id', ownerId).maybeSingle(),
-        ]);
+        const [{ data: staffData }, { data: txData }, { data: payoutData }, { data: estData }] =
+          await Promise.all([
+            supabase.from('profiles').select('*').eq('owner_id', ownerId),
+            supabase.from('transactions').select('*').eq('owner_id', ownerId).gte('created_at', firstDay),
+            supabase.from('commission_payouts').select('*').eq('owner_id', ownerId),
+            supabase.from('monthly_expense_estimates').select('*').eq('owner_id', ownerId).maybeSingle(),
+          ]);
 
-        const validSales = (txData || []).filter(
-          (t) => (t.type || 'Masuk').toLowerCase() !== 'keluar'
-        );
+        const allTx = txData || [];
+        const validSales = allTx.filter((t) => {
+          const tipe = (t.type || 'Masuk').toLowerCase();
+          return tipe !== 'keluar' && tipe !== 'pengeluaran';
+        });
+
         const totalRevenue = validSales.reduce(
           (sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0),
           0
@@ -98,53 +117,79 @@ export default function OwnerEstimasiPengeluaran() {
         setOmzetBulanIni(totalRevenue);
 
         let sumGaji = 0;
-        let sumKomisi = 0;
+        let sumRemainingKomisi = 0;
+
         const breakdown = (staffData || []).map((st) => {
           const gaji =
             Number(st.gaji_pokok || 0) + Number(st.uang_makan || 0) + Number(st.tunjangan || 0);
           sumGaji += gaji;
 
-          const sName = (st.full_name || st.username || '').trim().toLowerCase();
+          const sName = (st.full_name || st.username || st.nama_lengkap || '').trim().toLowerCase();
           const role = (st.role || 'kasir').toLowerCase();
+          const periodStart = getPeriodStartDate(st.tipe_komisi || 'bulanan');
+
           const achieved = validSales
             .filter((t) => {
-              if (role === 'owner' || role === 'admin') return true;
-              return (
-                (t.cashier_name || '').trim().toLowerCase() === sName ||
-                (t.staff_helper || '').trim().toLowerCase() === sName
-              );
+              const txDate = t.created_at ? new Date(t.created_at) : new Date();
+              if (txDate < periodStart) return false;
+              const cName = (t.cashier_name || '').trim().toLowerCase();
+              const helperName = (t.staff_helper || '').trim().toLowerCase();
+              if (role === 'owner' || role === 'admin') {
+                return cName === sName || helperName === sName || !cName;
+              }
+              return (sName && cName === sName) || (sName && helperName === sName);
             })
             .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
 
-          const target = Number(st.target_omzet || 5000000);
+          const berhakKomisi = st.berhak_komisi !== false;
+          const target = Number(st.target_omzet || 200000);
           const rate = Number(st.komisi_persen ?? 2);
           const wajibTarget = st.wajib_target !== false;
-          const komisi =
-            achieved > 0 && (!wajibTarget || achieved >= target)
+
+          const grossKomisi =
+            berhakKomisi && achieved > 0 && (!wajibTarget || achieved >= target)
               ? Math.round((achieved * rate) / 100)
               : 0;
 
-          sumKomisi += komisi;
+          const paidFromPayouts = (payoutData || [])
+            .filter(
+              (p) =>
+                String(p.staff_id) === String(st.id) ||
+                (sName && (p.staff_name || '').trim().toLowerCase() === sName)
+            )
+            .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+          const paidFromTx = allTx
+            .filter((t) => {
+              const tipe = (t.type || '').toLowerCase();
+              if (tipe !== 'keluar' && tipe !== 'pengeluaran') return false;
+              const notes = (t.notes || '').toLowerCase();
+              return notes.includes('komisi') && sName && notes.includes(sName);
+            })
+            .reduce((sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+
+          const sisaKomisi = Math.max(0, grossKomisi - (paidFromPayouts + paidFromTx));
+          sumRemainingKomisi += sisaKomisi;
 
           return {
             id: st.id,
             nama: st.full_name || st.username || 'Staf',
             role: role.toUpperCase(),
             gaji,
-            komisi,
+            komisi: sisaKomisi,
           };
         });
 
         setTotalGajiTim(sumGaji);
-        setTotalKomisiBulanIni(sumKomisi);
+        setTotalSisaKomisi(sumRemainingKomisi);
         setStaffBreakdown(breakdown);
 
         if (estData) {
-          setListrikAir(formatRupiah(estData.listrik_air || 0));
-          setSewaTempat(formatRupiah(estData.sewa_tempat || 0));
-          setInternetWifi(formatRupiah(estData.internet_wifi || 0));
-          setMaintenance(formatRupiah(estData.maintenance || 0));
-          setLainnya(formatRupiah(estData.lainnya || 0));
+          setListrikAir(estData.listrik_air ? formatDotsNumber(estData.listrik_air) : '');
+          setSewaTempat(estData.sewa_tempat ? formatDotsNumber(estData.sewa_tempat) : '');
+          setInternetWifi(estData.internet_wifi ? formatDotsNumber(estData.internet_wifi) : '');
+          setMaintenance(estData.maintenance ? formatDotsNumber(estData.maintenance) : '');
+          setLainnya(estData.lainnya ? formatDotsNumber(estData.lainnya) : '');
           setCatatan(estData.catatan || '');
         }
       } catch (err) {
@@ -157,14 +202,14 @@ export default function OwnerEstimasiPengeluaran() {
     loadEstimateData();
   }, []);
 
-  const numListrik = parseRupiah(listrikAir);
-  const numSewa = parseRupiah(sewaTempat);
-  const numWifi = parseRupiah(internetWifi);
-  const numMaintenance = parseRupiah(maintenance);
-  const numLainnya = parseRupiah(lainnya);
+  const numListrik = parseDotsNumber(listrikAir);
+  const numSewa = parseDotsNumber(sewaTempat);
+  const numWifi = parseDotsNumber(internetWifi);
+  const numMaintenance = parseDotsNumber(maintenance);
+  const numLainnya = parseDotsNumber(lainnya);
 
   const totalBiayaOperasionalTetap = numListrik + numSewa + numWifi + numMaintenance + numLainnya;
-  const grandEstimasiPengeluaran = totalGajiTim + totalKomisiBulanIni + totalBiayaOperasionalTetap;
+  const grandEstimasiPengeluaran = totalGajiTim + totalSisaKomisi + totalBiayaOperasionalTetap;
   const selisihTerhadapOmzet = omzetBulanIni - grandEstimasiPengeluaran;
 
   const handleSaveEstimate = async (e) => {
@@ -188,7 +233,7 @@ export default function OwnerEstimasiPengeluaran() {
         .upsert(payload, { onConflict: 'owner_id' });
 
       if (error) throw error;
-      alert('Estimasi pengeluaran bulanan berhasil disimpan & disinkronkan ke Dashboard!');
+      alert('Estimasi pengeluaran bulanan berhasil disimpan!');
     } catch (err) {
       alert('Gagal menyimpan estimasi pengeluaran: ' + err.message);
     } finally {
@@ -217,7 +262,6 @@ export default function OwnerEstimasiPengeluaran() {
 
       {/* MAIN */}
       <main className="p-3 lg:p-8 max-w-5xl mx-auto flex flex-col gap-4 lg:gap-6">
-        {/* RINGKASAN TOTAL ESTIMASI PENGELUARAN */}
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-rose-900/80 text-white rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-3">
           <span className="text-[10px] lg:text-xs font-bold text-rose-300 uppercase tracking-widest flex items-center gap-1.5">
             <Calculator size={13} /> PROYEKSI BEBAN OPERASIONAL / BULAN
@@ -226,13 +270,13 @@ export default function OwnerEstimasiPengeluaran() {
             <div>
               <p className="text-xs text-slate-300">Total Estimasi Pengeluaran Bulanan</p>
               <h2 className="text-2xl lg:text-4xl font-black tracking-tight mt-0.5">
-                Rp {formatRupiah(grandEstimasiPengeluaran)}
+                Rp {formatDotsNumber(grandEstimasiPengeluaran) || '0'}
               </h2>
             </div>
             <div className="bg-white/10 rounded-2xl px-4 py-2.5 text-xs">
               <span className="text-slate-300 block text-[10px]">Target Break-Even (BEP) Omzet</span>
               <strong className="text-emerald-300 font-extrabold">
-                Min. Rp {formatRupiah(grandEstimasiPengeluaran)} / bln
+                Min. Rp {formatDotsNumber(grandEstimasiPengeluaran) || '0'} / bln
               </strong>
             </div>
           </div>
@@ -240,26 +284,28 @@ export default function OwnerEstimasiPengeluaran() {
           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-[11px]">
             <div>
               <span className="text-slate-300 block text-[10px]">Gaji Tim</span>
-              <strong>Rp {formatRupiah(totalGajiTim)}</strong>
+              <strong>Rp {formatDotsNumber(totalGajiTim) || '0'}</strong>
             </div>
             <div>
-              <span className="text-slate-300 block text-[10px]">Komisi Bulan Ini</span>
-              <strong className="text-amber-300">Rp {formatRupiah(totalKomisiBulanIni)}</strong>
+              <span className="text-slate-300 block text-[10px]">Sisa Komisi</span>
+              <strong className="text-amber-300">Rp {formatDotsNumber(totalSisaKomisi) || '0'}</strong>
             </div>
             <div className="text-right">
               <span className="text-slate-300 block text-[10px]">Listrik &amp; Maintenance</span>
-              <strong className="text-rose-300">Rp {formatRupiah(totalBiayaOperasionalTetap)}</strong>
+              <strong className="text-rose-300">
+                Rp {formatDotsNumber(totalBiayaOperasionalTetap) || '0'}
+              </strong>
             </div>
           </div>
         </div>
 
-        {/* SECTION 1: RINCIAN GAJI & KOMISI TIM (OTOMATIS) */}
+        {/* SECTION 1: GAJI & SISA KOMISI TIM */}
         <section className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs space-y-3">
           <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
             <div className="flex items-center gap-2">
               <Users size={16} className="text-[#01A684]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">
-                1. Beban Gaji &amp; Komisi Tim (Otomatis)
+                1. Beban Gaji &amp; Sisa Komisi Tim (Otomatis)
               </h3>
             </div>
             <button
@@ -286,21 +332,22 @@ export default function OwnerEstimasiPengeluaran() {
                       {st.role}
                     </span>
                     <p className="text-[11px] text-gray-500 mt-0.5">
-                      Gaji: Rp {formatRupiah(st.gaji)} + Komisi: Rp {formatRupiah(st.komisi)}
+                      Gaji: Rp {formatDotsNumber(st.gaji) || '0'} + Komisi: Rp{' '}
+                      {formatDotsNumber(st.komisi) || '0'}
                     </p>
                   </div>
                   <span className="font-extrabold text-[#181b2b]">
-                    Rp {formatRupiah(st.gaji + st.komisi)}
+                    Rp {formatDotsNumber(st.gaji + st.komisi) || '0'}
                   </span>
                 </div>
               ))}
 
               <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-3 flex justify-between items-center text-xs">
                 <span className="font-bold text-emerald-950 flex items-center gap-1.5">
-                  <Award size={14} className="text-[#01A684]" /> Subtotal Gaji + Komisi Bulan Ini
+                  <Award size={14} className="text-[#01A684]" /> Subtotal Gaji + Sisa Komisi
                 </span>
                 <span className="font-black text-[#01A684]">
-                  Rp {formatRupiah(totalGajiTim + totalKomisiBulanIni)}
+                  Rp {formatDotsNumber(totalGajiTim + totalSisaKomisi) || '0'}
                 </span>
               </div>
             </div>
@@ -317,7 +364,7 @@ export default function OwnerEstimasiPengeluaran() {
               2. Biaya Listrik, Maintenance &amp; Operasional Rutin
             </h3>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              Masukkan estimasi tagihan bulanan tetap di luar pembelian bahan baku harian.
+              Format ribuan otomatis menggunakan titik (contoh: 1.000.590).
             </p>
           </div>
 
@@ -328,22 +375,24 @@ export default function OwnerEstimasiPengeluaran() {
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={listrikAir}
-                onChange={(e) => setListrikAir(formatRupiah(e.target.value))}
-                placeholder="Cth: 750.000"
+                onChange={(e) => setListrikAir(formatDotsNumber(e.target.value))}
+                placeholder="1.000.590"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 font-bold outline-none focus:border-[#01A684]"
               />
             </div>
 
             <div>
               <label className="text-[11px] font-bold text-gray-700 flex items-center gap-1.5 mb-1">
-                <Wrench size={13} className="text-rose-500" /> Biaya Maintenance &amp; Perawatan Alat (Rp / bulan)
+                <Wrench size={13} className="text-rose-500" /> Biaya Maintenance &amp; Perawatan (Rp / bulan)
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={maintenance}
-                onChange={(e) => setMaintenance(formatRupiah(e.target.value))}
-                placeholder="Cth: 500.000"
+                onChange={(e) => setMaintenance(formatDotsNumber(e.target.value))}
+                placeholder="500.000"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 font-bold outline-none focus:border-[#01A684]"
               />
             </div>
@@ -354,48 +403,51 @@ export default function OwnerEstimasiPengeluaran() {
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={sewaTempat}
-                onChange={(e) => setSewaTempat(formatRupiah(e.target.value))}
-                placeholder="Cth: 2.000.000"
+                onChange={(e) => setSewaTempat(formatDotsNumber(e.target.value))}
+                placeholder="2.000.000"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 font-bold outline-none focus:border-[#01A684]"
               />
             </div>
 
             <div>
               <label className="text-[11px] font-bold text-gray-700 flex items-center gap-1.5 mb-1">
-                <Wifi size={13} className="text-sky-500" /> Internet / WiFi &amp; Kuota Kasir (Rp / bulan)
+                <Wifi size={13} className="text-sky-500" /> Internet / WiFi &amp; Kuota (Rp / bulan)
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={internetWifi}
-                onChange={(e) => setInternetWifi(formatRupiah(e.target.value))}
-                placeholder="Cth: 300.000"
+                onChange={(e) => setInternetWifi(formatDotsNumber(e.target.value))}
+                placeholder="300.000"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 font-bold outline-none focus:border-[#01A684]"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label className="text-[11px] font-bold text-gray-700 flex items-center gap-1.5 mb-1">
-                <Receipt size={13} className="text-gray-500" /> Biaya Operasional Lainnya (Kebersihan, Keamanan, dll.)
+                <Receipt size={13} className="text-gray-500" /> Biaya Lainnya (Kebersihan, Keamanan, dll.)
               </label>
               <input
                 type="text"
+                inputMode="numeric"
                 value={lainnya}
-                onChange={(e) => setLainnya(formatRupiah(e.target.value))}
-                placeholder="Cth: 250.000"
+                onChange={(e) => setLainnya(formatDotsNumber(e.target.value))}
+                placeholder="250.000"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 font-bold outline-none focus:border-[#01A684]"
               />
             </div>
 
             <div className="sm:col-span-2">
               <label className="text-[11px] font-bold text-gray-700 block mb-1">
-                Catatan Rincian Maintenance / Pengeluaran (Opsional)
+                Catatan Rincian Pengeluaran (Opsional)
               </label>
               <input
                 type="text"
                 value={catatan}
                 onChange={(e) => setCatatan(e.target.value)}
-                placeholder="Cth: Servis mesin espresso, ganti filter air, token listrik..."
+                placeholder="Cth: Servis peralatan, token listrik, kebersihan..."
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs outline-none focus:border-[#01A684]"
               />
             </div>
@@ -406,8 +458,8 @@ export default function OwnerEstimasiPengeluaran() {
               <span className="text-gray-500 block">Status Omzet Bulan Ini vs Estimasi Beban:</span>
               <strong className={selisihTerhadapOmzet >= 0 ? 'text-[#01A684]' : 'text-rose-600'}>
                 {selisihTerhadapOmzet >= 0
-                  ? `Surplus +Rp ${formatRupiah(selisihTerhadapOmzet)}`
-                  : `Kurang Rp ${formatRupiah(Math.abs(selisihTerhadapOmzet))} lagi untuk menutup beban bulanan`}
+                  ? `Surplus +Rp ${formatDotsNumber(selisihTerhadapOmzet) || '0'}`
+                  : `Kurang Rp ${formatDotsNumber(Math.abs(selisihTerhadapOmzet)) || '0'} lagi untuk menutup beban bulanan`}
               </strong>
             </div>
 
