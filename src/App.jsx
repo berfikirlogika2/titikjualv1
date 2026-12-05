@@ -18,7 +18,6 @@ import OwnerDiskon from './pages/OwnerDiskon';
 import OwnerBahan from './pages/OwnerBahan';
 import OwnerProduk from './pages/OwnerProduk';
 import OwnerPengaturan from './pages/OwnerPengaturan';
-import OwnerBantuan from './pages/OwnerBantuan';
 
 // Admin Pages
 import AdminDashboard from './pages/AdminDashboard';
@@ -32,7 +31,6 @@ import AdminProduk from './pages/AdminProduk';
 import CashierDashboard from './pages/CashierDashboard';
 import CashierPesanan from './pages/CashierPesanan';
 import CashierTransaksi from './pages/CashierTransaksi';
-import CashierProfil from './pages/CashierProfil';
 
 export default function App() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -81,7 +79,6 @@ export default function App() {
         <Route path="/owner/bahan" element={<OwnerBahan />} />
         <Route path="/owner/produk" element={<OwnerProduk />} />
         <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
-        <Route path="/owner/bantuan" element={<OwnerBantuan />} />
 
         {/* Admin Routes */}
         <Route path="/admin-dashboard" element={<AdminDashboard />} />
@@ -96,7 +93,6 @@ export default function App() {
         <Route path="/kasir" element={<CashierDashboard />} />
         <Route path="/kasir/pesanan" element={<CashierPesanan />} />
         <Route path="/kasir/transaksi" element={<CashierTransaksi />} />
-        <Route path="/kasir/profil" element={<CashierProfil />} />
 
         {/* Fallback Route */}
         <Route path="*" element={<Navigate to="/" replace />} />
