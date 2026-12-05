@@ -7,14 +7,9 @@ import {
   Trash2,
   Settings2,
   X,
-  Check,
   Sparkles,
   Calculator,
   Package,
-  Layers,
-  Bot,
-  Zap,
-  RefreshCw,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -31,15 +26,15 @@ const parseRupiah = (str) => {
   return parseInt(str.toString().replace(/\./g, ''), 10) || 0;
 };
 
-// Helper: Inisial dari Nama Produk (Cth: "Kopi Gula Aren" -> "KG")
 const getProductInitials = (name) => {
   if (!name) return 'PR';
   const words = name.trim().split(/\s+/);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
   return name.substring(0, 2).toUpperCase();
 };
 
-// Helper: Satuan yang cocok berdasarkan satuan bahan di gudang
 const getCompatibleUnits = (warehouseUnit) => {
   const u = (warehouseUnit || '').toLowerCase();
   if (u === 'kg' || u === 'gram') return ['Gram', 'kg'];
@@ -47,7 +42,6 @@ const getCompatibleUnits = (warehouseUnit) => {
   return [warehouseUnit || 'Pcs'];
 };
 
-// Helper: Konversi jumlah pemakaian resep ke satuan gudang
 const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   const q = parseFloat(qty) || 0;
   const rUnit = (recipeUnit || '').toLowerCase();
@@ -61,19 +55,67 @@ const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   return q;
 };
 
+const calculateRecipeStock = (product, ingredientsMap) => {
+  let recipe = product.resep || [];
+  if (typeof recipe === 'string') {
+    try {
+      recipe = JSON.parse(recipe);
+    } catch {
+      recipe = [];
+    }
+  }
+
+  if ((!Array.isArray(recipe) || recipe.length === 0) && product.varian) {
+    let variants = product.varian;
+    if (typeof variants === 'string') {
+      try {
+        variants = JSON.parse(variants);
+      } catch {
+        variants = [];
+      }
+    }
+    if (Array.isArray(variants) && variants.length > 0 && Array.isArray(variants[0].resepVarian)) {
+      recipe = variants[0].resepVarian;
+    }
+  }
+
+  if (!Array.isArray(recipe) || recipe.length === 0) return 0;
+
+  let minPortions = Infinity;
+  for (const item of recipe) {
+    const ing = ingredientsMap.get(String(item.bahanId));
+    if (!ing) return 0;
+
+    const availableWarehouseQty = Number(ing.stok || 0);
+    const neededPerPortion = convertToWarehouseUnit(item.qty, item.satuan, ing.satuan);
+
+    if (neededPerPortion <= 0) continue;
+    const possiblePortions = Math.floor(availableWarehouseQty / neededPerPortion);
+    if (possiblePortions < minPortions) {
+      minPortions = possiblePortions;
+    }
+  }
+
+  return minPortions === Infinity ? 0 : Math.max(0, minPortions);
+};
+
 export default function OwnerProduk() {
   const navigate = useNavigate();
 
   const [products, setProducts] = useState([]);
   const [masterBahan, setMasterBahan] = useState([]);
-  const [totalGajiStafBulanan, setTotalGajiStafBulanan] = useState(0);
   const [loading, setLoading] = useState(true);
+
+  const [overheadConfig, setOverheadConfig] = useState({
+    totalGajiBulanan: 0,
+    targetTransaksiBulanan: 1000,
+    overheadPerItem: 0,
+  });
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKategori, setSelectedKategori] = useState('Semua');
   const daftarKategori = ['Minuman', 'Makanan', 'Snack', 'Paket', 'Lainnya'];
 
-  // State Modal Tambah / Edit Produk
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -81,35 +123,28 @@ export default function OwnerProduk() {
   const [formNama, setFormNama] = useState('');
   const [formKategori, setFormKategori] = useState('Minuman');
   const [formSku, setFormSku] = useState('');
-  const [tipeStok, setTipeStok] = useState('bahan'); // 'bahan' | 'manual'
+  const [tipeStok, setTipeStok] = useState('bahan');
   const [formStokManual, setFormStokManual] = useState('');
   const [formSatuanManual, setFormSatuanManual] = useState('Pcs');
   const [formStokMin, setFormStokMin] = useState('5');
 
-  // Resep Produk Utama: [{ bahanId, namaBahan, qty, satuan }]
   const [resepList, setResepList] = useState([]);
-
-  // Harga HPP & Jual Produk Utama
   const [formHpp, setFormHpp] = useState('');
   const [formHargaJual, setFormHargaJual] = useState('');
 
-  // Varian Produk
   const [pakaiVarian, setPakaiVarian] = useState(false);
   const [varianList, setVarianList] = useState([]);
 
-  // State AI Pricing Agent & Kalkulator Beban Operasional
-  const [showAiAgent, setShowAiAgent] = useState(true);
-  const [overheadBulanan, setOverheadBulanan] = useState('1500000'); // Listrik, air, internet, dll
-  const [kemasanPerPorsi, setKemasanPerPorsi] = useState('1200'); // Cup, tutup, sedotan, plastik
-  const [estimasiPorsiBulanan, setEstimasiPorsiBulanan] = useState('1000'); // Target cup/porsi per bulan
-  const [aiMarketInsight, setAiMarketInsight] = useState(null);
-  const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
+  const [aiTargetMargin, setAiTargetMargin] = useState(55);
 
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
       if (metaOwner) {
@@ -121,6 +156,7 @@ export default function OwnerProduk() {
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
+
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -134,7 +170,7 @@ export default function OwnerProduk() {
     try {
       const currentOwnerId = await getActiveOwnerId();
 
-      const [{ data: prodData }, { data: bahanData }, { data: stafData }] = await Promise.all([
+      const [{ data: prodData }, { data: bahanData }, { data: staffData }] = await Promise.all([
         supabase
           .from('products')
           .select('*')
@@ -147,21 +183,25 @@ export default function OwnerProduk() {
           .order('nama', { ascending: true }),
         supabase
           .from('profiles')
-          .select('gaji_pokok, role')
+          .select('gaji_pokok, uang_makan, tunjangan')
           .eq('owner_id', currentOwnerId),
       ]);
 
       setProducts(prodData || []);
       setMasterBahan(bahanData || []);
 
-      // Hitung total gaji staf bulanan dari database untuk referensi AI Pricing
-      const sumGaji = (stafData || []).reduce((acc, s) => {
-        if (s.role !== 'owner') {
-          return acc + (Number(s.gaji_pokok) || 0);
-        }
-        return acc;
+      const totalPayroll = (staffData || []).reduce((acc, st) => {
+        return acc + Number(st.gaji_pokok || 0) + Number(st.uang_makan || 0) + Number(st.tunjangan || 0);
       }, 0);
-      setTotalGajiStafBulanan(sumGaji);
+
+      const estMonthlyUnits = 1000;
+      const overheadUnit = totalPayroll > 0 ? Math.round(totalPayroll / estMonthlyUnits) : 1500;
+
+      setOverheadConfig({
+        totalGajiBulanan: totalPayroll,
+        targetTransaksiBulanan: estMonthlyUnits,
+        overheadPerItem: overheadUnit,
+      });
     } catch (err) {
       console.error('Gagal memuat data produk & bahan:', err.message);
     } finally {
@@ -173,7 +213,8 @@ export default function OwnerProduk() {
     fetchAllData();
   }, []);
 
-  // Hitung harga satuan gudang dari sebuah bahan (Rp per kg / Liter / Pcs)
+  const ingredientsMap = new Map(masterBahan.map((b) => [String(b.id), b]));
+
   const getWarehouseUnitCost = (bahanObj) => {
     if (!bahanObj) return 0;
     const stok = Number(bahanObj.stok || 0);
@@ -184,89 +225,31 @@ export default function OwnerProduk() {
     return 0;
   };
 
-  // Hitung modal sebuah baris resep
   const calculateRecipeItemCost = (row) => {
-    const bahanObj = masterBahan.find((b) => String(b.id) === String(row.bahanId));
+    const bahanObj = ingredientsMap.get(String(row.bahanId));
     if (!bahanObj) return 0;
     const unitCost = getWarehouseUnitCost(bahanObj);
     const convertedQty = convertToWarehouseUnit(row.qty, row.satuan, bahanObj.satuan);
     return convertedQty * unitCost;
   };
 
-  // Total Modal Bahan Baku untuk Resep Produk Utama
   const totalModalBahanUtama = resepList.reduce((sum, row) => sum + calculateRecipeItemCost(row), 0);
 
-  // Kalkulasi Beban Operasional per Porsi (Gaji Staf + Listrik/Sewa + Kemasan Cup)
-  const porsiBulananNum = Math.max(1, Number(estimasiPorsiBulanan) || 1);
-  const bebanTetapBulanan = Number(totalGajiStafBulanan || 0) + parseRupiah(overheadBulanan);
-  const bebanTetapPerPorsi = bebanTetapBulanan / porsiBulananNum;
-  const biayaKemasanNum = parseRupiah(kemasanPerPorsi);
-  const totalOverheadPerPorsi = Math.round(bebanTetapPerPorsi + biayaKemasanNum);
+  // Hitung estimasi porsi otomatis di dalam modal saat menyusun resep
+  const estimasiPorsiModal = (() => {
+    if (resepList.length === 0) return 0;
+    let minP = Infinity;
+    for (const row of resepList) {
+      const bObj = ingredientsMap.get(String(row.bahanId));
+      if (!bObj) continue;
+      const need = convertToWarehouseUnit(row.qty, row.satuan, bObj.satuan);
+      if (need <= 0) continue;
+      const possible = Math.floor(Number(bObj.stok || 0) / need);
+      if (possible < minP) minP = possible;
+    }
+    return minP === Infinity ? 0 : Math.max(0, minP);
+  })();
 
-  // Total HPP Lengkap (Modal Bahan + Beban Operasional & Kemasan)
-  const totalHppRekomendasi = Math.round(
-    (tipeStok === 'bahan' ? totalModalBahanUtama : parseRupiah(formHpp)) + totalOverheadPerPorsi
-  );
-
-  // Rekomendasi 3 Tingkat Harga Jual AI
-  const roundTo500 = (num) => Math.ceil(num / 500) * 500;
-  const aiPriceTiers = [
-    {
-      id: 'kompetitif',
-      label: 'Harga Kompetitif',
-      marginLabel: 'Margin ~35%',
-      desc: 'Cocok untuk menarik pelanggan baru & bersaing harga sekitar.',
-      price: roundTo500(totalHppRekomendasi * 1.35),
-    },
-    {
-      id: 'standar',
-      label: 'Standar Cafe / Outlet',
-      marginLabel: 'Margin ~55%',
-      desc: 'Keseimbangan ideal antara profit bersih dan daya beli pasar.',
-      price: roundTo500(totalHppRekomendasi * 1.55),
-      recommended: true,
-    },
-    {
-      id: 'premium',
-      label: 'Premium / Delivery App',
-      marginLabel: 'Margin ~80%',
-      desc: 'Aman untuk potongan komisi GoFood/GrabFood/ShopeeFood.',
-      price: roundTo500(totalHppRekomendasi * 1.8),
-    },
-  ];
-
-  // Simulasi Analisis AI Market & Beban Outlet
-  const handleRunAiAnalysis = () => {
-    setIsAnalyzingAi(true);
-    setTimeout(() => {
-      const namaLower = (formNama || 'Produk').toLowerCase();
-      let pasarRange = 'Rp 15.000 – Rp 22.000';
-      let saranStrategi = 'Pastikan margin bersih minimal 45% setelah menutup biaya cup & listrik.';
-
-      if (namaLower.includes('kopi') || namaLower.includes('latte') || namaLower.includes('aren')) {
-        pasarRange = 'Rp 16.000 – Rp 25.000';
-        saranStrategi =
-          'Menu kopi susu lokal rata-rata dijual di Rp 18.000 – Rp 22.000. Gunakan paket bundling snack untuk menaikkan nilai transaksi.';
-      } else if (namaLower.includes('teh') || namaLower.includes('tea') || namaLower.includes('es')) {
-        pasarRange = 'Rp 8.000 – Rp 15.000';
-        saranStrategi =
-          'Minuman berbasis teh memiliki modal bahan rendah; jaga biaya kemasan cup agar profit tetap tebal.';
-      } else if (namaLower.includes('nasi') || namaLower.includes('ayam') || namaLower.includes('mie')) {
-        pasarRange = 'Rp 18.000 – Rp 32.000';
-        saranStrategi =
-          'Makanan berat sensitif terhadap fluktuasi harga bahan pokok; sisihkan buffer 10% di HPP.';
-      }
-
-      setAiMarketInsight({
-        pasarRange,
-        saranStrategi,
-        updatedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-      });
-      setIsAnalyzingAi(false);
-    }, 650);
-  };
-
-  // ==================== HANDLER MODAL PRODUK ====================
   const handleOpenAddModal = () => {
     setEditingId(null);
     setFormNama('');
@@ -281,7 +264,6 @@ export default function OwnerProduk() {
     setFormHargaJual('');
     setPakaiVarian(false);
     setVarianList([]);
-    setAiMarketInsight(null);
     setIsModalOpen(true);
   };
 
@@ -319,14 +301,12 @@ export default function OwnerProduk() {
     const hasVar = Boolean(item.pakai_varian) || (Array.isArray(parsedVarian) && parsedVarian.length > 0);
     setPakaiVarian(hasVar);
     setVarianList(Array.isArray(parsedVarian) ? parsedVarian : []);
-    setAiMarketInsight(null);
     setIsModalOpen(true);
   };
 
-  // ==================== HANDLER RESEP UTAMA ====================
   const handleAddResepRow = () => {
     if (masterBahan.length === 0) {
-      alert('Belum ada bahan baku di Gudang. Tambahkan bahan di menu Bahan terlebih dahulu!');
+      alert('Belum ada bahan baku di Gudang. Silakan tambahkan bahan di menu Bahan Baku terlebih dahulu!');
       return;
     }
     const firstBahan = masterBahan[0];
@@ -337,13 +317,13 @@ export default function OwnerProduk() {
         bahanId: firstBahan.id,
         namaBahan: firstBahan.nama,
         qty: '',
-        satuan: compatible[0], // Otomatis pilih satuan terkecil yang mudah (misal Gram untuk kg, ml untuk Liter)
+        satuan: compatible[0],
       },
     ]);
   };
 
   const handleChangeResepBahan = (index, newBahanId) => {
-    const found = masterBahan.find((b) => String(b.id) === String(newBahanId));
+    const found = ingredientsMap.get(String(newBahanId));
     if (!found) return;
     const compatible = getCompatibleUnits(found.satuan);
     const updated = [...resepList];
@@ -366,7 +346,6 @@ export default function OwnerProduk() {
     setResepList(resepList.filter((_, i) => i !== index));
   };
 
-  // ==================== HANDLER VARIAN PRODUK ====================
   const handleAddVarian = () => {
     setVarianList([
       ...varianList,
@@ -412,7 +391,7 @@ export default function OwnerProduk() {
     const updated = [...varianList];
     const rList = [...(updated[vIdx].resepVarian || [])];
     if (field === 'bahanId') {
-      const found = masterBahan.find((b) => String(b.id) === String(value));
+      const found = ingredientsMap.get(String(value));
       if (found) {
         rList[rIdx] = {
           ...rList[rIdx],
@@ -434,7 +413,22 @@ export default function OwnerProduk() {
     setVarianList(updated);
   };
 
-  // ==================== SIMPAN PRODUK KE SUPABASE ====================
+  const activeBaseModal =
+    tipeStok === 'bahan' && totalModalBahanUtama > 0 ? totalModalBahanUtama : parseRupiah(formHpp);
+  const fullCostWithOverhead = activeBaseModal + overheadConfig.overheadPerItem;
+  const rawSuggestedPrice =
+    fullCostWithOverhead > 0 ? fullCostWithOverhead / (1 - aiTargetMargin / 100) : 0;
+  const recommendedRetailPrice = Math.ceil(rawSuggestedPrice / 500) * 500;
+
+  const handleApplyAiSuggestion = () => {
+    if (activeBaseModal <= 0) {
+      alert('Isi takaran bahan baku atau Harga HPP terlebih dahulu agar AI dapat menghitung rekomendasi!');
+      return;
+    }
+    setFormHpp(formatRupiah(Math.round(activeBaseModal)));
+    setFormHargaJual(formatRupiah(recommendedRetailPrice));
+  };
+
   const handleSaveProduk = async (e) => {
     e.preventDefault();
     if (!formNama.trim()) {
@@ -499,17 +493,17 @@ export default function OwnerProduk() {
         pakai_varian: pakaiVarian,
         varian: cleanedVarian,
         resep: cleanedResep,
-        image_url: null, // Menggunakan inisial nama produk (tanpa foto cup kopi default)
+        image_url: null,
       };
 
       if (editingId) {
         const { error } = await supabase.from('products').update(payload).eq('id', editingId);
         if (error) throw error;
-        alert('Produk & resep berhasil diperbarui!');
+        alert('Produk berhasil diperbarui!');
       } else {
         const { error } = await supabase.from('products').insert([payload]);
         if (error) throw error;
-        alert('Produk & resep baru berhasil ditambahkan!');
+        alert('Produk baru berhasil ditambahkan!');
       }
 
       setIsModalOpen(false);
@@ -536,7 +530,8 @@ export default function OwnerProduk() {
   const filteredProducts = products.filter((p) => {
     const nama = (p.nama || p.name || '').toLowerCase();
     const kat = p.kategori || p.category || 'Umum';
-    const matchSearch = nama.includes(searchQuery.toLowerCase()) || (p.sku || '').toLowerCase().includes(searchQuery.toLowerCase());
+    const matchSearch =
+      nama.includes(searchQuery.toLowerCase()) || (p.sku || '').toLowerCase().includes(searchQuery.toLowerCase());
     const matchKat = selectedKategori === 'Semua' || kat.toLowerCase() === selectedKategori.toLowerCase();
     return matchSearch && matchKat;
   });
@@ -578,7 +573,7 @@ export default function OwnerProduk() {
           </span>
           <h2 className="text-sm lg:text-2xl font-black tracking-tight">Manajemen Produk &amp; HPP Otomatis</h2>
           <p className="text-[10px] lg:text-sm text-slate-300 leading-relaxed max-w-2xl">
-            Atur takaran resep dalam satuan Gram/ml yang otomatis terkonversi ke stok gudang, lengkap dengan kalkulasi modal bahan dan rekomendasi harga berbasis beban operasional.
+            Produk berbasis resep bahan baku otomatis menghitung jumlah porsi tersedia dari sisa stok gudang dan memotong bahan saat terjual.
           </p>
         </div>
 
@@ -639,7 +634,10 @@ export default function OwnerProduk() {
                 const harga = Number(item.harga_jual ?? item.price ?? 0);
                 const hpp = Number(item.hpp || 0);
                 const isResep = (item.tipe_stok || 'manual') === 'bahan';
+                const autoRecipePortions = isResep ? calculateRecipeStock(item, ingredientsMap) : 0;
                 const stokManual = Number(item.stok_manual ?? item.stok ?? 0);
+                const minLimit = Number(item.stok_min ?? 5);
+                const isLow = isResep ? autoRecipePortions <= minLimit : stokManual <= minLimit;
 
                 return (
                   <div
@@ -647,7 +645,6 @@ export default function OwnerProduk() {
                     className="bg-white rounded-2xl border border-[#E9EBED] p-3 shadow-2xs flex flex-col justify-between gap-2.5"
                   >
                     <div>
-                      {/* Avatar Inisial Produk (Tanpa Foto Cup Kopi Default) */}
                       <div className="flex items-start justify-between gap-2 mb-2">
                         <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200/70 text-[#01a684] font-black text-sm flex items-center justify-center shrink-0 select-none">
                           {getProductInitials(nama)}
@@ -657,7 +654,7 @@ export default function OwnerProduk() {
                             type="button"
                             onClick={() => handleOpenEditModal(item)}
                             className="p-1.5 rounded-lg text-slate-500 hover:text-[#01a684] hover:bg-emerald-50 bg-transparent border-0 cursor-pointer"
-                            title="Edit Produk & Resep"
+                            title="Edit Produk"
                           >
                             <Settings2 size={14} />
                           </button>
@@ -679,10 +676,16 @@ export default function OwnerProduk() {
                         </span>
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
-                            isResep ? 'bg-indigo-50 text-indigo-600' : 'bg-amber-50 text-amber-700'
+                            isLow
+                              ? 'bg-rose-50 text-rose-600'
+                              : isResep
+                              ? 'bg-indigo-50 text-indigo-600'
+                              : 'bg-amber-50 text-amber-700'
                           }`}
                         >
-                          {isResep ? 'Resep Gudang' : `Stok: ${stokManual} ${item.satuan || 'Pcs'}`}
+                          {isResep
+                            ? `Resep: ${autoRecipePortions} Porsi`
+                            : `Stok: ${stokManual} ${item.satuan || 'Pcs'}`}
                         </span>
                       </div>
                     </div>
@@ -705,11 +708,10 @@ export default function OwnerProduk() {
         </section>
       </main>
 
-      {/* ==================== MODAL TAMBAH / EDIT PRODUK & RESEP ==================== */}
+      {/* MODAL TAMBAH / EDIT PRODUK */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 lg:p-5">
           <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl flex flex-col max-h-[92vh] border border-[#E9EBED] overflow-hidden text-xs">
-            {/* Header Modal */}
             <div className="p-4 border-b border-[#E9EBED] flex justify-between items-center bg-white shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-[#01a684] font-black text-xs flex items-center justify-center">
@@ -731,9 +733,7 @@ export default function OwnerProduk() {
               </button>
             </div>
 
-            {/* Body Modal Scrollable */}
             <form onSubmit={handleSaveProduk} className="p-4 overflow-y-auto flex-1 flex flex-col gap-3.5">
-              {/* Nama Produk */}
               <div>
                 <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Nama Produk / Menu</label>
                 <input
@@ -746,7 +746,6 @@ export default function OwnerProduk() {
                 />
               </div>
 
-              {/* Kategori & SKU */}
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Kategori</label>
@@ -773,7 +772,6 @@ export default function OwnerProduk() {
                 </div>
               </div>
 
-              {/* Sumber Pengurangan Stok */}
               <div>
                 <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1.5">
                   Sumber Pengurangan Stok
@@ -788,7 +786,7 @@ export default function OwnerProduk() {
                         : 'bg-white text-[#86899B] border-[#E9EBED]'
                     }`}
                   >
-                    Resep Bahan Baku
+                    Resep Bahan Baku (Otomatis)
                   </button>
                   <button
                     type="button"
@@ -804,14 +802,13 @@ export default function OwnerProduk() {
                 </div>
               </div>
 
-              {/* KONDISI A: RESEP BAHAN BAKU DENGAN KONVERSI SATUAN & AUTO MODAL */}
               {tipeStok === 'bahan' ? (
                 <div className="bg-[#F1F2F6]/80 rounded-2xl p-3.5 border border-[#E9EBED] flex flex-col gap-2.5">
                   <div className="flex justify-between items-center">
                     <div>
                       <span className="font-bold text-xs text-[#181b2b] block">Pilih Bahan dari Gudang</span>
                       <span className="text-[10px] text-[#86899B]">
-                        Satuan takaran otomatis dikonversi ke stok gudang
+                        Stok porsi otomatis dihitung dari sisa bahan terendah
                       </span>
                     </div>
                     <button
@@ -830,10 +827,12 @@ export default function OwnerProduk() {
                   ) : (
                     <div className="flex flex-col gap-2">
                       {resepList.map((row, idx) => {
-                        const bahanObj = masterBahan.find((b) => String(b.id) === String(row.bahanId));
+                        const bahanObj = ingredientsMap.get(String(row.bahanId));
                         const unitOptions = getCompatibleUnits(bahanObj?.satuan);
                         const rowCost = calculateRecipeItemCost(row);
                         const convertedQty = convertToWarehouseUnit(row.qty, row.satuan, bahanObj?.satuan);
+                        const maxForThisIngredient =
+                          convertedQty > 0 ? Math.floor(Number(bahanObj?.stok || 0) / convertedQty) : 0;
 
                         return (
                           <div key={idx} className="bg-white p-2.5 rounded-xl border border-[#E9EBED] flex flex-col gap-1.5">
@@ -860,7 +859,6 @@ export default function OwnerProduk() {
                                 required
                               />
 
-                              {/* Dropdown Pilihan Satuan (Gram / kg / ml / Liter) */}
                               <select
                                 value={row.satuan}
                                 onChange={(e) => handleUpdateResepField(idx, 'satuan', e.target.value)}
@@ -882,17 +880,15 @@ export default function OwnerProduk() {
                               </button>
                             </div>
 
-                            {/* Info Harga Modal Mentah & Konversi Gudang */}
                             <div className="flex justify-between items-center text-[10px] px-1 text-[#86899B]">
                               <span>
-                                Potong gudang:{' '}
+                                Potong:{' '}
                                 <b className="text-slate-700">
                                   {Number(convertedQty.toFixed(4))} {bahanObj?.satuan || ''}
-                                </b>
+                                </b>{' '}
+                                • Cukup u/ <b className="text-indigo-600">{maxForThisIngredient} porsi</b>
                               </span>
-                              <span className="font-bold text-[#01a684]">
-                                Modal bahan: Rp {formatRupiah(rowCost)}
-                              </span>
+                              <span className="font-bold text-[#01a684]">Rp {formatRupiah(rowCost)}</span>
                             </div>
                           </div>
                         );
@@ -900,18 +896,36 @@ export default function OwnerProduk() {
                     </div>
                   )}
 
-                  {/* Ringkasan Total Modal Bahan Baku */}
+                  {resepList.length > 0 && (
+                    <div className="bg-indigo-50/90 border border-indigo-200 rounded-xl p-2.5 flex justify-between items-center">
+                      <span className="text-[11px] font-bold text-indigo-950">
+                        Estimasi Stok Siap Jual (Otomatis):
+                      </span>
+                      <span className="text-xs font-black text-indigo-700">{estimasiPorsiModal} Porsi</span>
+                    </div>
+                  )}
+
                   <div className="bg-emerald-50/90 border border-emerald-200 rounded-xl p-2.5 flex justify-between items-center">
                     <span className="text-[11px] font-bold text-[#181b2b] flex items-center gap-1.5">
                       <Calculator size={14} className="text-[#01a684]" /> Total Harga Modal Bahan Baku
                     </span>
-                    <span className="text-xs font-black text-[#01a684]">
-                      Rp {formatRupiah(totalModalBahanUtama)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-[#01a684]">
+                        Rp {formatRupiah(totalModalBahanUtama)}
+                      </span>
+                      {totalModalBahanUtama > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFormHpp(formatRupiah(totalModalBahanUtama))}
+                          className="text-[10px] font-bold bg-[#01a684] text-white px-2 py-1 rounded-lg border-0 cursor-pointer"
+                        >
+                          Pakai ke HPP
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : (
-                /* KONDISI B: STOK MANUAL */
                 <div className="grid grid-cols-3 gap-2 bg-[#F1F2F6]/80 p-3 rounded-2xl border border-[#E9EBED]">
                   <div>
                     <label className="block text-[9px] font-bold uppercase text-[#86899B] mb-1">Stok Awal</label>
@@ -946,129 +960,61 @@ export default function OwnerProduk() {
                 </div>
               )}
 
-              {/* ==================== PANEL REFERENSI HPP & AI PRICING AGENT ==================== */}
-              <div className="bg-gradient-to-br from-slate-900 via-[#181b2b] to-slate-900 text-white rounded-2xl p-3.5 flex flex-col gap-3 shadow-sm">
+              {/* PANEL SARAN AI HPP & HARGA JUAL */}
+              <div className="bg-gradient-to-br from-[#181b2b] to-[#262b40] text-white rounded-2xl p-3.5 flex flex-col gap-2.5 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-[#01a684]/20 text-emerald-400 flex items-center justify-center">
-                      <Bot size={16} />
-                    </div>
-                    <div>
-                      <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
-                        AI Pricing &amp; Kalkulator Beban Outlet
-                      </h4>
-                      <p className="text-[9px] text-slate-400">
-                        Hitung HPP riil (Bahan + Gaji Staf + Listrik + Cup) &amp; rekomendasi harga jual
-                      </p>
-                    </div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <Sparkles size={13} /> Saran AI HPP &amp; Harga Jual
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[10px]">
+                    <span className="text-slate-300">Target Margin:</span>
+                    <select
+                      value={aiTargetMargin}
+                      onChange={(e) => setAiTargetMargin(Number(e.target.value))}
+                      className="bg-white/15 text-white rounded-lg px-2 py-0.5 font-bold outline-none border border-white/20"
+                    >
+                      <option value={40} className="text-black">40%</option>
+                      <option value={50} className="text-black">50%</option>
+                      <option value={55} className="text-black">55%</option>
+                      <option value={65} className="text-black">65%</option>
+                    </select>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowAiAgent(!showAiAgent)}
-                    className="text-[10px] font-bold text-emerald-300 underline bg-transparent border-0 cursor-pointer"
-                  >
-                    {showAiAgent ? 'Tutup' : 'Buka'}
-                  </button>
                 </div>
 
-                {showAiAgent && (
-                  <>
-                    {/* Rincian Beban Operasional */}
-                    <div className="grid grid-cols-2 gap-2 bg-white/5 p-2.5 rounded-xl border border-white/10 text-[10px]">
-                      <div>
-                        <span className="text-slate-400 block">Gaji Staf (Otomatis DB)</span>
-                        <strong className="text-white text-xs">Rp {formatRupiah(totalGajiStafBulanan)} / bln</strong>
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block">Listrik, Air &amp; Sewa / bln</label>
-                        <input
-                          type="text"
-                          value={formatRupiah(overheadBulanan)}
-                          onChange={(e) => setOverheadBulanan(String(parseRupiah(e.target.value)))}
-                          className="w-full bg-white/10 text-white rounded-lg px-2 py-1 font-bold text-xs outline-none mt-0.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block">Biaya Cup / Kemasan (per porsi)</label>
-                        <input
-                          type="text"
-                          value={formatRupiah(kemasanPerPorsi)}
-                          onChange={(e) => setKemasanPerPorsi(String(parseRupiah(e.target.value)))}
-                          className="w-full bg-white/10 text-white rounded-lg px-2 py-1 font-bold text-xs outline-none mt-0.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-slate-400 block">Target Jual Outlet / bln (Porsi)</label>
-                        <input
-                          type="number"
-                          value={estimasiPorsiBulanan}
-                          onChange={(e) => setEstimasiPorsiBulanan(e.target.value)}
-                          className="w-full bg-white/10 text-white rounded-lg px-2 py-1 font-bold text-xs outline-none mt-0.5"
-                        />
-                      </div>
-                    </div>
+                <div className="grid grid-cols-3 gap-2 bg-white/10 rounded-xl p-2.5 text-[10px]">
+                  <div>
+                    <span className="text-slate-300 block text-[8px] uppercase">Modal Bahan</span>
+                    <strong className="text-xs text-white">Rp {formatRupiah(activeBaseModal)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-300 block text-[8px] uppercase">Beban Gaji/Item</span>
+                    <strong className="text-xs text-amber-300">
+                      + Rp {formatRupiah(overheadConfig.overheadPerItem)}
+                    </strong>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-slate-300 block text-[8px] uppercase">Saran Jual</span>
+                    <strong className="text-xs text-emerald-300">
+                      Rp {formatRupiah(activeBaseModal > 0 ? recommendedRetailPrice : 0)}
+                    </strong>
+                  </div>
+                </div>
 
-                    {/* Ringkasan HPP Aktual */}
-                    <div className="flex justify-between items-center bg-emerald-500/15 border border-emerald-400/30 px-3 py-2 rounded-xl text-[11px]">
-                      <div>
-                        <span className="text-slate-300 block text-[9px]">
-                          Bahan Rp {formatRupiah(totalModalBahanUtama)} + Beban/Cup Rp {formatRupiah(totalOverheadPerPorsi)}
-                        </span>
-                        <strong className="text-emerald-300">Referensi Total HPP Aktual:</strong>
-                      </div>
-                      <span className="text-sm font-black text-white">Rp {formatRupiah(totalHppRekomendasi)}</span>
-                    </div>
-
-                    {/* 3 Pilihan Harga Jual Rekomendasi */}
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {aiPriceTiers.map((tier) => (
-                        <button
-                          key={tier.id}
-                          type="button"
-                          onClick={() => {
-                            setFormHpp(formatRupiah(totalHppRekomendasi));
-                            setFormHargaJual(formatRupiah(tier.price));
-                          }}
-                          className={`p-2 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
-                            tier.recommended
-                              ? 'bg-[#01a684] text-white border border-emerald-300'
-                              : 'bg-white/10 hover:bg-white/15 text-white border border-white/10'
-                          }`}
-                        >
-                          <span className="text-[8px] font-bold uppercase opacity-90">{tier.label}</span>
-                          <span className="text-xs font-black">Rp {formatRupiah(tier.price)}</span>
-                          <span className="text-[8px] opacity-80">{tier.marginLabel} • Klik Pakai</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Tombol Analisis Tren Pasar AI */}
-                    <div className="flex flex-col gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleRunAiAnalysis}
-                        disabled={isAnalyzingAi}
-                        className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border border-white/10"
-                      >
-                        <Zap size={13} className={isAnalyzingAi ? 'animate-spin' : ''} />
-                        {isAnalyzingAi ? 'Menganalisis Harga Pasar Sekitar...' : 'Cek Referensi Harga Pasar Sekitar (AI)'}
-                      </button>
-
-                      {aiMarketInsight && (
-                        <div className="bg-white/10 rounded-xl p-2.5 text-[10px] text-slate-200 leading-relaxed border border-emerald-400/20">
-                          <div className="flex justify-between font-bold text-emerald-300 mb-0.5">
-                            <span>Kisaran Pasar Sekitar: {aiMarketInsight.pasarRange}</span>
-                            <span>{aiMarketInsight.updatedAt}</span>
-                          </div>
-                          <p>{aiMarketInsight.saranStrategi}</p>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[9px] text-slate-300 leading-snug">
+                    Memperhitungkan beban operasional gaji tim (Rp {formatRupiah(overheadConfig.totalGajiBulanan)}/bln).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleApplyAiSuggestion}
+                    className="bg-[#01a684] hover:opacity-90 text-white px-3 py-1.5 rounded-xl font-bold text-[10px] shrink-0 border-0 cursor-pointer"
+                  >
+                    Terapkan Saran
+                  </button>
+                </div>
               </div>
 
-              {/* INPUT HARGA HPP & HARGA JUAL FINAL */}
+              {/* INPUT HARGA HPP & HARGA JUAL */}
               <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-3 grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold text-[#181b2b] mb-1">Harga HPP (Modal)</label>
@@ -1076,7 +1022,7 @@ export default function OwnerProduk() {
                     type="text"
                     value={formHpp}
                     onChange={(e) => setFormHpp(formatRupiah(e.target.value))}
-                    placeholder={formatRupiah(totalHppRekomendasi) || '10.000'}
+                    placeholder={formatRupiah(totalModalBahanUtama) || '10.000'}
                     className="w-full bg-white border border-emerald-200 rounded-xl p-2.5 font-black text-xs text-[#181b2b] outline-none"
                     required={!pakaiVarian}
                   />
@@ -1109,7 +1055,7 @@ export default function OwnerProduk() {
                   <div>
                     <span className="font-bold text-xs text-[#181b2b] block">Produk Ini Memiliki Varian</span>
                     <span className="text-[10px] text-[#86899B]">
-                      Atur HPP, Harga Jual, serta Resep Bahan spesifik per varian (misal: Hot / Ice / Large)
+                      Atur HPP, Harga Jual, serta Resep Bahan spesifik per varian
                     </span>
                   </div>
                 </label>
@@ -1167,7 +1113,7 @@ export default function OwnerProduk() {
                               </button>
                             </div>
                             {(v.resepVarian || []).map((rv, rIdx) => {
-                              const bObj = masterBahan.find((b) => String(b.id) === String(rv.bahanId));
+                              const bObj = ingredientsMap.get(String(rv.bahanId));
                               const uOpts = getCompatibleUnits(bObj?.satuan);
                               return (
                                 <div key={rIdx} className="flex items-center gap-1">
@@ -1227,7 +1173,6 @@ export default function OwnerProduk() {
                 )}
               </div>
 
-              {/* TOMBOL SIMPAN */}
               <div className="flex gap-2 pt-3 border-t border-[#E9EBED] mt-1">
                 <button
                   type="button"

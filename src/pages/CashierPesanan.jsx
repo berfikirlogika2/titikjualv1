@@ -8,7 +8,10 @@ import {
   Building2,
   UserCheck,
   CheckCircle2,
+  Printer,
+  Share2,
   X,
+  Store,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
@@ -45,6 +48,14 @@ export default function CashierPesanan() {
 
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
 
+  // Informasi Toko untuk Header Struk
+  const [storeInfo, setStoreInfo] = useState({
+    name: 'TITIK JUAL POS',
+    address: '',
+    phone: '',
+    footerNote: 'Terima kasih atas kunjungan Anda!',
+  });
+
   // State Diskon, Pajak, Metode Bayar & Pelanggan
   const [discounts, setDiscounts] = useState([]);
   const [selectedDiscountId, setSelectedDiscountId] = useState('');
@@ -61,10 +72,14 @@ export default function CashierPesanan() {
   const [processing, setProcessing] = useState(false);
   const [successInvoice, setSuccessInvoice] = useState(null);
 
+  // State Preview Struk & Kirim WhatsApp
+  const [showReceiptPreview, setShowReceiptPreview] = useState(false);
+  const [waPhoneInput, setWaPhoneInput] = useState('');
+
   useEffect(() => {
-    const loadDiscountsAndTax = async () => {
+    const loadStoreConfig = async () => {
       try {
-        const [{ data: discData }, { data: taxData }] = await Promise.all([
+        const [{ data: discData }, { data: taxData }, { data: storeData }] = await Promise.all([
           supabase
             .from('discounts')
             .select('*')
@@ -75,6 +90,11 @@ export default function CashierPesanan() {
             .select('*')
             .eq('owner_id', ownerId)
             .maybeSingle(),
+          supabase
+            .from('store_settings')
+            .select('*')
+            .eq('owner_id', ownerId)
+            .maybeSingle(),
         ]);
 
         if (discData) setDiscounts(discData);
@@ -82,12 +102,20 @@ export default function CashierPesanan() {
           setTaxActive(Boolean(taxData.is_active ?? taxData.aktif ?? false));
           setTaxRate(Number(taxData.rate ?? taxData.persentase ?? 0));
         }
+        if (storeData) {
+          setStoreInfo({
+            name: storeData.store_name || storeData.nama_toko || 'TITIK JUAL POS',
+            address: storeData.address || storeData.alamat || '',
+            phone: storeData.phone || storeData.telepon || '',
+            footerNote: storeData.receipt_footer || 'Terima kasih atas kunjungan Anda!',
+          });
+        }
       } catch (err) {
-        console.error('Gagal memuat diskon/pajak:', err.message);
+        console.error('Gagal memuat konfigurasi toko:', err.message);
       }
     };
 
-    loadDiscountsAndTax();
+    loadStoreConfig();
   }, [ownerId]);
 
   // Hitung Diskon, Pajak & Total Akhir
@@ -206,7 +234,8 @@ export default function CashierPesanan() {
 
     setProcessing(true);
     try {
-      const invoiceCode = `INV-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
+      const now = new Date();
+      const invoiceCode = `INV-${now.toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
         1000 + Math.random() * 9000
       )}`;
 
@@ -235,7 +264,7 @@ export default function CashierPesanan() {
         total_amount: grandTotal,
         total_pay: grandTotal,
         notes: noteDetail,
-        created_at: new Date().toISOString(),
+        created_at: now.toISOString(),
       };
 
       let insertedTx = null;
@@ -246,8 +275,6 @@ export default function CashierPesanan() {
         .single();
 
       if (txError) {
-        // Fallback otomatis jika schema cache Supabase belum refresh kolom baru
-        console.warn('Mencoba simpan dengan payload inti:', txError.message);
         const minimalPayload = {
           owner_id: ownerId,
           cashier_name: cashierName,
@@ -256,7 +283,7 @@ export default function CashierPesanan() {
           tax: taxAmount,
           total_amount: grandTotal,
           total_pay: grandTotal,
-          created_at: new Date().toISOString(),
+          created_at: now.toISOString(),
         };
         const { data: fallbackTx, error: fallbackErr } = await supabase
           .from('transactions')
@@ -270,7 +297,6 @@ export default function CashierPesanan() {
         insertedTx = txData;
       }
 
-      // Simpan detail item ke transaction_items jika tabel tersedia
       if (insertedTx?.id) {
         const itemRows = cart.map((item) => ({
           transaction_id: insertedTx.id,
@@ -285,14 +311,29 @@ export default function CashierPesanan() {
         await supabase.from('transaction_items').insert(itemRows);
       }
 
-      // Potong stok manual / bahan baku resep
       await deductInventory();
-
-      // Kosongkan keranjang
       localStorage.removeItem('cashier_cart');
+
+      const formattedDateTime = now.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 
       setSuccessInvoice({
         invoiceCode,
+        dateTime: formattedDateTime,
+        cashierName,
+        orderType,
+        tableOrNote,
+        memberName,
+        subtotal,
+        discountAmount,
+        discountCode: selectedDiscount?.kode || '',
+        taxAmount,
+        taxRate,
         total: grandTotal,
         method: paymentMethod,
         cash: numericCash || grandTotal,
@@ -307,8 +348,94 @@ export default function CashierPesanan() {
     }
   };
 
+  // Format Teks Struk & Kirim via WhatsApp
+  const handleSendWhatsApp = () => {
+    if (!successInvoice) return;
+
+    const itemLines = successInvoice.items
+      .map(
+        (item) =>
+          `• ${item.cartItemName || item.name}\n  ${item.qty} x Rp ${formatRp(item.price)} = *Rp ${formatRp(
+            item.price * item.qty
+          )}*`
+      )
+      .join('\n');
+
+    const lines = [
+      `*${storeInfo.name.toUpperCase()}*`,
+      storeInfo.address ? `${storeInfo.address}` : null,
+      storeInfo.phone ? `Telp: ${storeInfo.phone}` : null,
+      `--------------------------------`,
+      `No. Struk : *${successInvoice.invoiceCode}*`,
+      `Waktu     : ${successInvoice.dateTime}`,
+      `Kasir     : ${successInvoice.cashierName}`,
+      `Tipe      : ${successInvoice.orderType}`,
+      successInvoice.memberName ? `Pelanggan : ${successInvoice.memberName}` : null,
+      successInvoice.tableOrNote ? `Catatan   : ${successInvoice.tableOrNote}` : null,
+      `--------------------------------`,
+      `*DETAIL PESANAN:*`,
+      itemLines,
+      `--------------------------------`,
+      `Subtotal  : Rp ${formatRp(successInvoice.subtotal)}`,
+      successInvoice.discountAmount > 0
+        ? `Diskon    : - Rp ${formatRp(successInvoice.discountAmount)}`
+        : null,
+      successInvoice.taxAmount > 0
+        ? `Pajak (${successInvoice.taxRate}%) : + Rp ${formatRp(successInvoice.taxAmount)}`
+        : null,
+      `*TOTAL    : Rp ${formatRp(successInvoice.total)}*`,
+      `Metode    : ${successInvoice.method}`,
+      successInvoice.method === 'Cash'
+        ? `Tunai     : Rp ${formatRp(successInvoice.cash)}\nKembalian : Rp ${formatRp(successInvoice.change)}`
+        : null,
+      `--------------------------------`,
+      `_${storeInfo.footerNote}_`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const encodedText = encodeURIComponent(lines);
+
+    // Normalisasi nomor HP Indonesia jika diisi (08xx -> 628xx)
+    let cleanPhone = waPhoneInput.replace(/\D/g, '');
+    if (cleanPhone.startsWith('0')) {
+      cleanPhone = '62' + cleanPhone.slice(1);
+    }
+
+    const waUrl = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodedText}`
+      : `https://wa.me/?text=${encodedText}`;
+
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#1A1A1A] font-sans pb-32">
+      {/* CSS Khusus Cetak Struk Thermal */}
+      <style>{`
+        @media print {
+          body * {
+            visibility: hidden !important;
+          }
+          #printable-receipt-area,
+          #printable-receipt-area * {
+            visibility: visible !important;
+          }
+          #printable-receipt-area {
+            position: fixed !important;
+            left: 0 !important;
+            top: 0 !important;
+            width: 80mm !important;
+            max-width: 100% !important;
+            padding: 12px !important;
+            margin: 0 !important;
+            box-shadow: none !important;
+            border: none !important;
+            background: #ffffff !important;
+          }
+        }
+      `}</style>
+
       {/* HEADER */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/95 backdrop-blur-md border-b border-gray-200/70 px-4 h-14 flex items-center justify-between max-w-2xl mx-auto">
         <button
@@ -527,8 +654,8 @@ export default function CashierPesanan() {
         </div>
       </div>
 
-      {/* MODAL STRUK BERHASIL */}
-      {successInvoice && (
+      {/* MODAL PEMBAYARAN BERHASIL + OPSI CETAK STRUK */}
+      {successInvoice && !showReceiptPreview && (
         <div className="fixed inset-0 bg-black/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl flex flex-col items-center text-center gap-3">
             <div className="w-14 h-14 rounded-full bg-emerald-100 text-[#01A684] flex items-center justify-center">
@@ -562,7 +689,17 @@ export default function CashierPesanan() {
               )}
             </div>
 
-            <div className="w-full flex gap-2 mt-2">
+            {/* TOMBOL CETAK STRUK (BUKA PREVIEW + KIRIM WA) */}
+            <button
+              type="button"
+              onClick={() => setShowReceiptPreview(true)}
+              className="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer flex items-center justify-center gap-2 transition-colors"
+            >
+              <Printer size={15} />
+              <span>Cetak Struk / Kirim WhatsApp</span>
+            </button>
+
+            <div className="w-full flex gap-2">
               <button
                 type="button"
                 onClick={() => navigate('/kasir/transaksi')}
@@ -576,6 +713,172 @@ export default function CashierPesanan() {
                 className="flex-1 py-2.5 rounded-xl bg-[#01A684] text-white text-xs font-bold border-0 cursor-pointer"
               >
                 Transaksi Baru
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PREVIEW STRUK THERMAL & KIRIM WHATSAPP */}
+      {successInvoice && showReceiptPreview && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-3 my-auto">
+            {/* Header Modal Preview */}
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-700">Preview Struk Pembayaran</span>
+              <button
+                type="button"
+                onClick={() => setShowReceiptPreview(false)}
+                className="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 border-0 cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* AREA STRUK THERMAL (SIAP PRINT) */}
+            <div
+              id="printable-receipt-area"
+              className="bg-[#FAFAFA] border border-dashed border-gray-300 rounded-2xl p-4 font-mono text-[11px] text-gray-800 space-y-2.5 max-h-[52vh] overflow-y-auto"
+            >
+              <div className="text-center border-b border-dashed border-gray-300 pb-2.5">
+                <div className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-100 text-[#01A684] mb-1">
+                  <Store size={14} />
+                </div>
+                <h4 className="font-extrabold text-xs uppercase tracking-wide text-gray-900">{storeInfo.name}</h4>
+                {storeInfo.address && <p className="text-[10px] text-gray-500 mt-0.5">{storeInfo.address}</p>}
+                {storeInfo.phone && <p className="text-[10px] text-gray-500">Telp: {storeInfo.phone}</p>}
+              </div>
+
+              <div className="space-y-0.5 text-[10px] border-b border-dashed border-gray-300 pb-2">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">No. Struk:</span>
+                  <span className="font-bold">{successInvoice.invoiceCode}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Waktu:</span>
+                  <span>{successInvoice.dateTime}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Kasir:</span>
+                  <span>{successInvoice.cashierName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Tipe:</span>
+                  <span>{successInvoice.orderType}</span>
+                </div>
+                {successInvoice.memberName && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Pelanggan:</span>
+                    <span>{successInvoice.memberName}</span>
+                  </div>
+                )}
+                {successInvoice.tableOrNote && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Catatan:</span>
+                    <span>{successInvoice.tableOrNote}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Item List */}
+              <div className="space-y-1.5 border-b border-dashed border-gray-300 pb-2.5">
+                {successInvoice.items.map((item, idx) => (
+                  <div key={idx} className="flex flex-col">
+                    <span className="font-bold text-gray-900">{item.cartItemName || item.name}</span>
+                    <div className="flex justify-between text-[10px] text-gray-600 pl-2">
+                      <span>
+                        {item.qty} x Rp {formatRp(item.price)}
+                      </span>
+                      <span className="font-semibold text-gray-900">Rp {formatRp(item.price * item.qty)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Ringkasan Harga */}
+              <div className="space-y-1 text-[10px]">
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Subtotal</span>
+                  <span>Rp {formatRp(successInvoice.subtotal)}</span>
+                </div>
+                {successInvoice.discountAmount > 0 && (
+                  <div className="flex justify-between text-[#01A684]">
+                    <span>Diskon ({successInvoice.discountCode})</span>
+                    <span>- Rp {formatRp(successInvoice.discountAmount)}</span>
+                  </div>
+                )}
+                {successInvoice.taxAmount > 0 && (
+                  <div className="flex justify-between">
+                    <span>Pajak ({successInvoice.taxRate}%)</span>
+                    <span>+ Rp {formatRp(successInvoice.taxAmount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-extrabold text-xs text-gray-900 pt-1 border-t border-dashed border-gray-300">
+                  <span>TOTAL</span>
+                  <span>Rp {formatRp(successInvoice.total)}</span>
+                </div>
+                <div className="flex justify-between pt-0.5">
+                  <span className="text-gray-500">Metode Bayar</span>
+                  <span className="font-bold">{successInvoice.method}</span>
+                </div>
+                {successInvoice.method === 'Cash' && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Tunai</span>
+                      <span>Rp {formatRp(successInvoice.cash)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Kembalian</span>
+                      <span className="font-bold">Rp {formatRp(successInvoice.change)}</span>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="text-center text-[10px] text-gray-500 pt-2 border-t border-dashed border-gray-300">
+                <p>{storeInfo.footerNote}</p>
+                <p className="text-[9px] text-gray-400 mt-0.5">Powered by Titik Jual POS</p>
+              </div>
+            </div>
+
+            {/* INPUT NOMOR WA PELANGGAN (OPSIONAL) */}
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 space-y-2">
+              <label className="text-[10px] font-bold text-emerald-900 block">
+                Kirim Struk Digital via WhatsApp
+              </label>
+              <input
+                type="tel"
+                value={waPhoneInput}
+                onChange={(e) => setWaPhoneInput(e.target.value)}
+                placeholder="No. WA pelanggan (cth: 08123456789) - opsional"
+                className="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-[#01A684]"
+              />
+              <button
+                type="button"
+                onClick={handleSendWhatsApp}
+                className="w-full py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold border-0 cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+              >
+                <Share2 size={14} />
+                <span>Kirim Struk ke WhatsApp</span>
+              </button>
+            </div>
+
+            {/* TOMBOL PRINT THERMAL & KEMBALI */}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowReceiptPreview(false)}
+                className="flex-1 py-2.5 rounded-xl border border-gray-200 bg-white text-gray-700 text-xs font-bold cursor-pointer"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex-1 py-2.5 rounded-xl bg-[#1A1A1A] hover:bg-black text-white text-xs font-bold border-0 cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <Printer size={14} />
+                <span>Print Struk</span>
               </button>
             </div>
           </div>

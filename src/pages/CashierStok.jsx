@@ -1,8 +1,66 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, PlusCircle, X, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Plus, RefreshCw, X } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import CashierBottomNav from './CashierBottomNav';
+
+const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
+  const q = parseFloat(qty) || 0;
+  const rUnit = (recipeUnit || '').toLowerCase();
+  const wUnit = (warehouseUnit || '').toLowerCase();
+
+  if (rUnit === wUnit) return q;
+  if (rUnit === 'gram' && wUnit === 'kg') return q / 1000;
+  if (rUnit === 'kg' && wUnit === 'gram') return q * 1000;
+  if (rUnit === 'ml' && wUnit === 'liter') return q / 1000;
+  if (rUnit === 'liter' && wUnit === 'ml') return q * 1000;
+  return q;
+};
+
+const calculateRecipeStock = (product, ingredientsMap) => {
+  let recipe = product.resep || [];
+  if (typeof recipe === 'string') {
+    try {
+      recipe = JSON.parse(recipe);
+    } catch {
+      recipe = [];
+    }
+  }
+
+  // Jika resep utama kosong, cek resep pada varian pertama
+  if ((!Array.isArray(recipe) || recipe.length === 0) && product.varian) {
+    let variants = product.varian;
+    if (typeof variants === 'string') {
+      try {
+        variants = JSON.parse(variants);
+      } catch {
+        variants = [];
+      }
+    }
+    if (Array.isArray(variants) && variants.length > 0 && Array.isArray(variants[0].resepVarian)) {
+      recipe = variants[0].resepVarian;
+    }
+  }
+
+  if (!Array.isArray(recipe) || recipe.length === 0) return 0;
+
+  let minPortions = Infinity;
+  for (const item of recipe) {
+    const ing = ingredientsMap.get(String(item.bahanId));
+    if (!ing) return 0;
+
+    const availableWarehouseQty = Number(ing.stok || 0);
+    const neededPerPortion = convertToWarehouseUnit(item.qty, item.satuan, ing.satuan);
+
+    if (neededPerPortion <= 0) continue;
+    const possiblePortions = Math.floor(availableWarehouseQty / neededPerPortion);
+    if (possiblePortions < minPortions) {
+      minPortions = possiblePortions;
+    }
+  }
+
+  return minPortions === Infinity ? 0 : Math.max(0, minPortions);
+};
 
 export default function CashierStok() {
   const navigate = useNavigate();
@@ -10,25 +68,32 @@ export default function CashierStok() {
   const [products, setProducts] = useState([]);
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [stats, setStats] = useState({ totalProduk: 0, stokMenipis: 0, totalBahan: 0 });
-  const [ownerId, setOwnerId] = useState(() => localStorage.getItem('owner_id') || 'toko_123');
 
-  const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
-  const [selectedProductId, setSelectedProductId] = useState('');
-  const [tambahStokProduk, setTambahStokProduk] = useState('');
-  const [submittingProd, setSubmittingProd] = useState(false);
+  const [cashierName] = useState(() => localStorage.getItem('nama_lengkap') || 'Kasir');
 
-  const [isAddIngredientModalOpen, setIsAddIngredientModalOpen] = useState(false);
-  const [selectedIngredientId, setSelectedIngredientId] = useState('');
-  const [tambahStokBahan, setTambahStokBahan] = useState('');
-  const [submittingIng, setSubmittingIng] = useState(false);
+  const [showAddProductModal, setShowAddProductModal] = useState(false);
+  const [selectedProdId, setSelectedProdId] = useState('');
+  const [addProdQty, setAddProdQty] = useState('');
+
+  const [showAddIngModal, setShowAddIngModal] = useState(false);
+  const [selectedIngId, setSelectedIngId] = useState('');
+  const [addIngQty, setAddIngQty] = useState('');
+
+  const getInitials = (name) => {
+    if (!name) return 'KS';
+    const parts = name.trim().split(' ');
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return name.substring(0, 2).toUpperCase();
+  };
 
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
-    const { data: { session } } = await supabase.auth.getSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
       if (metaOwner) {
@@ -40,6 +105,7 @@ export default function CashierStok() {
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
+
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -48,15 +114,12 @@ export default function CashierStok() {
     return 'toko_123';
   };
 
-  const fetchData = async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    setLoading((prev) => (products.length === 0 ? true : prev));
-
+  const fetchInventory = async () => {
+    setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
-      setOwnerId(currentOwnerId);
 
-      const [{ data: prodData, error: prodError }, { data: ingData, error: ingError }] = await Promise.all([
+      const [{ data: prodData }, { data: ingData }] = await Promise.all([
         supabase
           .from('products')
           .select('*')
@@ -66,409 +129,417 @@ export default function CashierStok() {
           .from('ingredients')
           .select('*')
           .eq('owner_id', currentOwnerId)
-          .order('created_at', { ascending: false }),
+          .order('nama', { ascending: true }),
       ]);
 
-      if (prodError) throw prodError;
-      if (ingError) throw ingError;
+      const rawIngredients = ingData || [];
+      const ingredientsMap = new Map(rawIngredients.map((ing) => [String(ing.id), ing]));
 
-      let menipisCount = 0;
-
-      const formattedProducts = (prodData || []).map((item, idx) => {
-        const stock = Number(item.stok_manual ?? item.stok ?? item.stock ?? 0);
-        const minStock = Number(item.stok_min ?? 5);
-        const isMenipis = stock <= minStock;
-        if (isMenipis) menipisCount++;
-
+      const formattedIng = rawIngredients.map((item) => {
+        const currentStok = Number(item.stok ?? 0);
+        const minLimit = item.limit_min !== null && item.limit_min !== undefined ? Number(item.limit_min) : 5;
         return {
-          id: item.id ?? `prod-${idx}`,
-          nama: item.nama || item.name || 'Produk Tanpa Nama',
-          kategori: item.kategori || item.category || 'Umum',
-          stok: stock,
-          satuan: item.satuan || item.unit || 'Pcs',
-          harga: Number(item.harga_jual ?? item.price ?? 0),
-          status: isMenipis ? 'Menipis' : 'Tersedia',
+          id: item.id,
+          name: item.nama || 'Bahan Baku',
+          category: item.kategori || 'Gudang',
+          stockNum: currentStok,
+          unit: item.satuan || 'kg',
+          stock: `${currentStok} ${item.satuan || 'kg'}`,
+          limitMin: minLimit,
+          status: currentStok <= minLimit ? 'Kritis' : 'Aman',
         };
       });
 
-      const formattedIngredients = (ingData || []).map((item, idx) => {
-        const stock = Number(item.stok ?? item.stock ?? 0);
-        const limit = item.limit_min !== null && item.limit_min !== undefined ? Number(item.limit_min) : 5;
-        const isKritis = stock <= limit;
+      const formattedProd = (prodData || []).map((item) => {
+        const isRecipe = (item.tipe_stok || 'manual') === 'bahan';
+        const computedStock = isRecipe
+          ? calculateRecipeStock(item, ingredientsMap)
+          : Number(item.stok_manual ?? item.stok ?? 0);
+        const minLimit = Number(item.stok_min ?? 5);
+        const unitLabel = isRecipe ? 'Porsi' : item.satuan || 'Pcs';
 
         return {
-          id: item.id ?? `ing-${idx}`,
-          nama: item.nama || item.name || 'Bahan Baku',
-          kategori: item.kategori || item.category || 'Bahan Utama',
-          stok: stock,
-          satuan: item.satuan || item.unit || 'kg',
-          status: isKritis ? 'Kritis' : 'Aman',
+          id: item.id,
+          name: item.nama || item.name || 'Produk',
+          category: item.kategori || item.category || 'Umum',
+          tipeStok: isRecipe ? 'bahan' : 'manual',
+          stockNum: computedStock,
+          unit: unitLabel,
+          stock: `${computedStock} ${unitLabel}`,
+          price: `Rp ${Number(item.harga_jual ?? item.price ?? 0).toLocaleString('id-ID')}`,
+          status: computedStock <= minLimit ? 'Menipis' : 'Tersedia',
         };
       });
 
-      setProducts(formattedProducts);
-      setIngredients(formattedIngredients);
-      setStats({
-        totalProduk: formattedProducts.length,
-        stokMenipis: menipisCount,
-        totalBahan: formattedIngredients.length,
-      });
+      setIngredients(formattedIng);
+      setProducts(formattedProd);
     } catch (err) {
-      console.error('Gagal memuat data stok:', err.message);
+      console.error('Gagal memuat inventori kasir:', err.message);
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    fetchData(false);
+    fetchInventory();
   }, []);
 
-  const handleUpdateProductStock = async (e) => {
+  const manualProductsOnly = products.filter((p) => p.tipeStok === 'manual');
+
+  const handleAddProductStock = async (e) => {
     e.preventDefault();
-    if (!selectedProductId || !tambahStokProduk) return;
+    const qty = parseFloat(addProdQty);
+    if (!selectedProdId || isNaN(qty) || qty <= 0) {
+      alert('Pilih produk stok manual dan masukkan jumlah yang valid!');
+      return;
+    }
 
-    setSubmittingProd(true);
+    const target = manualProductsOnly.find((p) => String(p.id) === String(selectedProdId));
+    if (!target) return;
+
     try {
-      const targetProd = products.find((p) => String(p.id) === String(selectedProductId));
-      if (!targetProd) throw new Error('Produk tidak ditemukan');
-
-      const qtyAdded = Number(tambahStokProduk);
-      const stokBaru = Number(targetProd.stok) + qtyAdded;
-
+      const updatedStock = target.stockNum + qty;
       const { error } = await supabase
         .from('products')
-        .update({ stok_manual: stokBaru })
-        .eq('id', targetProd.id)
-        .eq('owner_id', ownerId);
+        .update({ stok_manual: updatedStock })
+        .eq('id', target.id);
 
       if (error) throw error;
 
-      alert(`Stok produk "${targetProd.nama}" berhasil ditambah sebanyak ${qtyAdded} ${targetProd.satuan}!`);
-      setIsAddProductModalOpen(false);
-      setSelectedProductId('');
-      setTambahStokProduk('');
-      await fetchData(true);
+      alert(`Stok "${target.name}" berhasil ditambah menjadi ${updatedStock} ${target.unit}!`);
+      setShowAddProductModal(false);
+      setSelectedProdId('');
+      setAddProdQty('');
+      fetchInventory();
     } catch (err) {
-      alert('Gagal memperbarui stok produk: ' + err.message);
-    } finally {
-      setSubmittingProd(false);
+      alert('Gagal menambah stok produk: ' + err.message);
     }
   };
 
-  const handleUpdateIngredientStock = async (e) => {
+  const handleAddIngredientStock = async (e) => {
     e.preventDefault();
-    if (!selectedIngredientId || !tambahStokBahan) return;
+    const qty = parseFloat(addIngQty);
+    if (!selectedIngId || isNaN(qty) || qty <= 0) {
+      alert('Pilih bahan baku dan masukkan jumlah yang valid!');
+      return;
+    }
 
-    setSubmittingIng(true);
+    const target = ingredients.find((i) => String(i.id) === String(selectedIngId));
+    if (!target) return;
+
     try {
-      const targetIng = ingredients.find((i) => String(i.id) === String(selectedIngredientId));
-      if (!targetIng) throw new Error('Bahan baku tidak ditemukan');
-
-      const qtyAdded = Number(tambahStokBahan);
-      const stokBaru = Number(targetIng.stok) + qtyAdded;
-
+      const updatedStock = Number((target.stockNum + qty).toFixed(4));
       const { error } = await supabase
         .from('ingredients')
-        .update({ stok: stokBaru })
-        .eq('id', targetIng.id)
-        .eq('owner_id', ownerId);
+        .update({ stok: updatedStock })
+        .eq('id', target.id);
 
       if (error) throw error;
 
-      alert(`Stok bahan "${targetIng.nama}" berhasil ditambah sebanyak ${qtyAdded} ${targetIng.satuan}!`);
-      setIsAddIngredientModalOpen(false);
-      setSelectedIngredientId('');
-      setTambahStokBahan('');
-      await fetchData(true);
+      alert(`Stok bahan "${target.name}" berhasil ditambah! Stok produk berbasis resep otomatis diperbarui.`);
+      setShowAddIngModal(false);
+      setSelectedIngId('');
+      setAddIngQty('');
+      fetchInventory();
     } catch (err) {
-      alert('Gagal memperbarui stok bahan: ' + err.message);
-    } finally {
-      setSubmittingIng(false);
+      alert('Gagal menambah stok bahan baku: ' + err.message);
     }
   };
 
-  const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
-
-  const selectedProductObj = products.find((p) => String(p.id) === String(selectedProductId));
-  const selectedIngredientObj = ingredients.find((i) => String(i.id) === String(selectedIngredientId));
+  const lowStockProductsCount = products.filter((p) => p.status === 'Menipis').length;
+  const criticalIngredientsCount = ingredients.filter((i) => i.status === 'Kritis').length;
 
   return (
     <div className="bg-[#F1F2F6] text-[#1A1A1A] font-sans min-h-screen flex flex-col relative pb-[120px] lg:pb-12">
+      {/* HEADER */}
       <header className="sticky pt-6 pb-4 px-4 md:px-8 lg:px-12 top-0 backdrop-blur-md z-40 flex items-center justify-between bg-[#F1F2F6]/90 border-b border-gray-200/50">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => navigate('/kasir')}
           className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-sm text-[#1A1A1A] hover:bg-gray-50 transition-colors cursor-pointer border-0 shrink-0"
         >
           <ArrowLeft size={18} />
         </button>
 
-        <h1 className="text-sm md:text-base font-semibold flex-1 px-4 truncate text-center">Manajemen Stok &amp; Katalog</h1>
+        <h1 className="text-sm md:text-base font-semibold flex-1 px-4 truncate text-center">
+          Manajemen Stok &amp; Katalog
+        </h1>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => fetchData(true)}
+            onClick={fetchInventory}
             className="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-sm text-[#01A684] hover:bg-emerald-50 transition-colors cursor-pointer border-0 shrink-0"
-            title="Refresh Data Stok"
+            title="Refresh Stok"
           >
-            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           </button>
-          <div className="w-10 h-10 rounded-full overflow-hidden shadow-sm border border-gray-100 bg-emerald-100 flex items-center justify-center font-bold text-[#01A684] shrink-0">
-            FK
+
+          <div className="w-10 h-10 rounded-full overflow-hidden shadow-sm border border-emerald-100 bg-emerald-50 flex items-center justify-center font-bold text-[#01A684] shrink-0">
+            {getInitials(cashierName)}
           </div>
         </div>
       </header>
 
+      {/* MAIN */}
       <main className="w-full max-w-4xl lg:max-w-6xl mx-auto px-4 md:px-8 flex flex-col gap-4 mt-4">
-        <div>
-          <div className="bg-white rounded-2xl p-5 border border-gray-100 mb-4 shadow-xs">
-            <div className="grid grid-cols-3 gap-4">
-              <div className="flex flex-col pr-4 border-r border-gray-100">
-                <span className="text-xs text-gray-500 block mb-1">Total Produk</span>
-                <h2 className="font-bold text-lg md:text-xl lg:text-2xl text-[#1A1A1A] tabular-nums">
-                  {stats.totalProduk}
-                </h2>
-              </div>
-              <div className="flex flex-col px-4 border-r border-gray-100">
-                <span className="text-xs text-gray-500 block mb-1">Stok Menipis</span>
-                <h2 className="font-bold text-lg md:text-xl lg:text-2xl text-red-500 tabular-nums">
-                  {stats.stokMenipis}
-                </h2>
-              </div>
-              <div className="flex flex-col pl-4">
-                <span className="text-xs text-gray-500 block mb-1">Bahan Baku</span>
-                <h2 className="font-bold text-lg md:text-xl lg:text-2xl text-[#1A1A1A] tabular-nums">
-                  {stats.totalBahan}
-                </h2>
-              </div>
+        {/* SUMMARY CARD */}
+        <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-xs">
+          <div className="grid grid-cols-3 gap-4">
+            <div className="flex flex-col pr-4 border-r border-gray-100">
+              <span className="text-xs text-gray-500 block mb-1">Total Produk</span>
+              <h2 className="font-bold text-base md:text-xl lg:text-2xl text-[#1A1A1A]">{products.length}</h2>
             </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-3 mb-4">
-            <button
-              type="button"
-              onClick={() => setIsAddProductModalOpen(true)}
-              className="flex-1 bg-[#01A684] text-white py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 shadow-xs hover:opacity-90 transition-colors cursor-pointer border-0"
-            >
-              <Plus size={18} /> Tambah Stok Produk
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsAddIngredientModalOpen(true)}
-              className="flex-1 bg-white border border-[#01A684] text-[#01A684] py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 shadow-xs hover:bg-emerald-50 transition-colors cursor-pointer"
-            >
-              <PlusCircle size={18} /> Tambah Stok Bahan Baku
-            </button>
-          </div>
-
-          <div className="bg-gray-100 p-1.5 rounded-xl flex mb-4">
-            <button
-              type="button"
-              onClick={() => setActiveTab('produk')}
-              className={`flex-1 py-2.5 text-sm font-semibold rounded-lg transition-all cursor-pointer border-0 ${
-                activeTab === 'produk' ? 'bg-white shadow-xs text-[#1A1A1A]' : 'text-gray-500 bg-transparent hover:text-[#1A1A1A]'
-              }`}
-            >
-              Daftar Produk
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('bahan')}
-              className={`flex-1 py-2.5 text-sm font-semibold rounded-lg transition-all cursor-pointer border-0 ${
-                activeTab === 'bahan' ? 'bg-white shadow-xs text-[#1A1A1A]' : 'text-gray-500 bg-transparent hover:text-[#1A1A1A]'
-              }`}
-            >
-              Bahan Baku
-            </button>
+            <div className="flex flex-col pr-4 border-r border-gray-100">
+              <span className="text-xs text-gray-500 block mb-1">Stok Menipis</span>
+              <h2 className="font-bold text-base md:text-xl lg:text-2xl text-red-500">{lowStockProductsCount}</h2>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-gray-500 block mb-1">Bahan Baku</span>
+              <h2 className="font-bold text-base md:text-xl lg:text-2xl text-[#1A1A1A]">
+                {ingredients.length}{' '}
+                {criticalIngredientsCount > 0 && (
+                  <span className="text-xs font-semibold text-red-500">({criticalIngredientsCount} Kritis)</span>
+                )}
+              </h2>
+            </div>
           </div>
         </div>
 
-        <div>
-          {activeTab === 'produk' && (
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
-              <div className="overflow-x-auto hide-scrollbar">
-                <table className="w-full text-left min-w-[700px]">
-                  <thead className="bg-gray-50 border-b border-gray-100">
-                    <tr className="text-xs text-gray-500">
-                      <th className="p-4 font-medium">Nama Produk</th>
-                      <th className="p-4 font-medium">Kategori</th>
-                      <th className="p-4 font-medium">Stok Tersedia</th>
-                      <th className="p-4 font-medium">Harga Jual</th>
-                      <th className="p-4 font-medium text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-sm divide-y divide-gray-100">
-                    {loading ? (
-                      <tr>
-                        <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
-                          Memuat data produk...
-                        </td>
-                      </tr>
-                    ) : products.length === 0 ? (
-                      <tr>
-                        <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
-                          Belum ada data produk.
-                        </td>
-                      </tr>
-                    ) : (
-                      products.map((item) => (
-                        <tr key={item.id} className="hover:bg-gray-50 transition-colors">
-                          <td className="p-4 text-[#1A1A1A] font-medium text-xs">{item.nama}</td>
-                          <td className="p-4 text-gray-500 text-xs">{item.kategori}</td>
-                          <td
-                            className={`p-4 font-bold text-xs tabular-nums ${
-                              item.stok <= 5 ? 'text-red-500' : 'text-[#1A1A1A]'
-                            }`}
-                          >
-                            {item.stok} {item.satuan}
-                          </td>
-                          <td className="p-4 text-[#1A1A1A] text-xs tabular-nums">Rp {formatRp(item.harga)}</td>
-                          <td className="p-4 text-right">
-                            <span
-                              className={`px-3 py-1 rounded-full text-xs font-medium inline-block ${
-                                item.status === 'Tersedia' ? 'bg-[#E6F6F3] text-[#01A684]' : 'bg-red-100 text-red-600'
-                              }`}
-                            >
-                              {item.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+        {/* TOMBOL TAMBAH STOK */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (manualProductsOnly.length === 0) {
+                alert('Semua produk menggunakan resep bahan baku. Tambah stok melalui menu Bahan Baku.');
+                return;
+              }
+              setSelectedProdId(manualProductsOnly[0]?.id || '');
+              setShowAddProductModal(true);
+            }}
+            className="w-full bg-[#01A684] hover:opacity-90 text-white py-3 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer border-0 shadow-xs"
+          >
+            <Plus size={16} />
+            <span>Tambah Stok Produk (Manual)</span>
+          </button>
 
-          {activeTab === 'bahan' && (
-            <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
-              <div className="overflow-x-auto hide-scrollbar">
-                <table className="w-full text-left min-w-[700px]">
-                  <thead className="bg-gray-50 border-b border-gray-100">
-                    <tr className="text-xs text-gray-500">
-                      <th className="p-4 font-medium">Nama Bahan</th>
-                      <th className="p-4 font-medium">Kategori</th>
-                      <th className="p-4 font-medium">Stok Saat Ini</th>
-                      <th className="p-4 font-medium">Satuan</th>
-                      <th className="p-4 font-medium text-right">Status</th>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedIngId(ingredients[0]?.id || '');
+              setShowAddIngModal(true);
+            }}
+            className="w-full bg-white hover:bg-emerald-50 text-[#01A684] border border-[#01A684] py-3 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+          >
+            <Plus size={16} />
+            <span>Tambah Stok Bahan Baku</span>
+          </button>
+        </div>
+
+        {/* TAB SWITCHER */}
+        <div className="grid grid-cols-2 gap-2 bg-gray-200/70 p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setActiveTab('produk')}
+            className={`py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border-0 ${
+              activeTab === 'produk' ? 'bg-white text-[#1A1A1A] shadow-xs' : 'bg-transparent text-gray-500'
+            }`}
+          >
+            Daftar Produk
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('bahan')}
+            className={`py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer border-0 ${
+              activeTab === 'bahan' ? 'bg-white text-[#1A1A1A] shadow-xs' : 'bg-transparent text-gray-500'
+            }`}
+          >
+            Bahan Baku
+          </button>
+        </div>
+
+        {/* TABEL DATA */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
+          {activeTab === 'produk' ? (
+            <div className="overflow-x-auto hide-scrollbar">
+              <table className="w-full text-left min-w-[650px]">
+                <thead className="bg-gray-50 border-b border-gray-100">
+                  <tr className="text-xs text-gray-500">
+                    <th className="p-4 font-medium">Nama Produk</th>
+                    <th className="p-4 font-medium">Kategori</th>
+                    <th className="p-4 font-medium">Stok Tersedia</th>
+                    <th className="p-4 font-medium">Harga Jual</th>
+                    <th className="p-4 font-medium text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="text-sm divide-y divide-gray-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
+                        Memuat data produk...
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="text-sm divide-y divide-gray-100">
-                    {loading ? (
-                      <tr>
-                        <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
-                          Memuat data bahan baku...
+                  ) : products.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
+                        Belum ada produk terdaftar.
+                      </td>
+                    </tr>
+                  ) : (
+                    products.map((prod) => (
+                      <tr key={prod.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="p-4 text-[#1A1A1A] font-semibold text-xs">
+                          <div>{prod.name}</div>
+                          {prod.tipeStok === 'bahan' && (
+                            <span className="text-[10px] font-medium text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded mt-0.5 inline-block">
+                              Otomatis dari Bahan Baku
+                            </span>
+                          )}
                         </td>
-                      </tr>
-                    ) : ingredients.length === 0 ? (
-                      <tr>
-                        <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
-                          Belum ada data bahan baku.
+                        <td className="p-4 text-gray-500 text-xs">{prod.category}</td>
+                        <td
+                          className={`p-4 font-bold text-xs ${
+                            prod.status === 'Menipis' ? 'text-red-500' : 'text-[#1A1A1A]'
+                          }`}
+                        >
+                          {prod.stock}
                         </td>
-                      </tr>
-                    ) : (
-                      ingredients.map((item) => (
-                        <tr key={item.id} className="hover:bg-gray-50 transition-colors">
-                          <td className="p-4 text-[#1A1A1A] font-medium text-xs">{item.nama}</td>
-                          <td className="p-4 text-gray-500 text-xs">{item.kategori}</td>
-                          <td
-                            className={`p-4 font-bold text-xs tabular-nums ${
-                              item.stok <= 5 ? 'text-red-500' : 'text-[#1A1A1A]'
+                        <td className="p-4 text-[#1A1A1A] text-xs font-medium">{prod.price}</td>
+                        <td className="p-4 text-right">
+                          <span
+                            className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-block ${
+                              prod.status === 'Tersedia'
+                                ? 'bg-[#E6F6F3] text-[#01A684]'
+                                : 'bg-red-50 text-red-500'
                             }`}
                           >
-                            {item.stok} {item.satuan}
-                          </td>
-                          <td className="p-4 text-gray-500 text-xs">{item.satuan}</td>
-                          <td className="p-4 text-right">
-                            <span
-                              className={`px-3 py-1 rounded-full text-xs font-medium inline-block ${
-                                item.status === 'Aman' ? 'bg-[#E6F6F3] text-[#01A684]' : 'bg-red-100 text-red-600'
-                              }`}
-                            >
-                              {item.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                            {prod.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto hide-scrollbar">
+              <table className="w-full text-left min-w-[650px]">
+                <thead className="bg-gray-50 border-b border-gray-100">
+                  <tr className="text-xs text-gray-500">
+                    <th className="p-4 font-medium">Nama Bahan Baku</th>
+                    <th className="p-4 font-medium">Kategori</th>
+                    <th className="p-4 font-medium">Sisa Stok</th>
+                    <th className="p-4 font-medium">Batas Minimum</th>
+                    <th className="p-4 font-medium text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="text-sm divide-y divide-gray-100">
+                  {loading ? (
+                    <tr>
+                      <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
+                        Memuat data bahan baku...
+                      </td>
+                    </tr>
+                  ) : ingredients.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="p-8 text-center text-xs text-gray-500">
+                        Belum ada data bahan baku.
+                      </td>
+                    </tr>
+                  ) : (
+                    ingredients.map((ing) => (
+                      <tr key={ing.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="p-4 text-[#1A1A1A] font-semibold text-xs">{ing.name}</td>
+                        <td className="p-4 text-gray-500 text-xs">{ing.category}</td>
+                        <td
+                          className={`p-4 font-bold text-xs ${
+                            ing.status === 'Kritis' ? 'text-red-500' : 'text-[#1A1A1A]'
+                          }`}
+                        >
+                          {ing.stock}
+                        </td>
+                        <td className="p-4 text-gray-500 text-xs">
+                          {ing.limitMin} {ing.unit}
+                        </td>
+                        <td className="p-4 text-right">
+                          <span
+                            className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-block ${
+                              ing.status === 'Aman' ? 'bg-[#E6F6F3] text-[#01A684]' : 'bg-red-50 text-red-500'
+                            }`}
+                          >
+                            {ing.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
       </main>
 
-      {isAddProductModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-3 lg:p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full shadow-2xl flex flex-col p-6 border border-[#E9EBED]">
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="font-bold text-sm uppercase tracking-wider text-[#181b2b]">Tambah Stok Produk</h3>
+      {/* MODAL TAMBAH STOK PRODUK MANUAL */}
+      {showAddProductModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-xl space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold text-[#1A1A1A]">Tambah Stok Produk Manual</h3>
               <button
                 type="button"
-                onClick={() => setIsAddProductModalOpen(false)}
-                className="text-[#86899B] border-0 bg-transparent cursor-pointer"
+                onClick={() => setShowAddProductModal(false)}
+                className="bg-transparent border-0 text-gray-400 cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
-
-            <form onSubmit={handleUpdateProductStock} className="flex flex-col gap-3">
+            <p className="text-[11px] text-gray-500">
+              Produk berbasis resep otomatis mengikuti ketersediaan bahan baku di gudang.
+            </p>
+            <form onSubmit={handleAddProductStock} className="space-y-3">
               <div>
-                <label className="font-bold text-[#181b2b] text-xs block mb-1">Pilih Nama Produk</label>
+                <label className="text-xs text-gray-500 block mb-1">Pilih Produk</label>
                 <select
-                  value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
-                  className="w-full bg-[#F1F2F6] rounded-xl p-3 font-semibold outline-none text-xs border border-gray-200"
-                  required
+                  value={selectedProdId}
+                  onChange={(e) => setSelectedProdId(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold outline-none"
                 >
-                  <option value="">-- Pilih Produk Yang Sudah Ada --</option>
-                  {products.map((p) => (
+                  {manualProductsOnly.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.nama} (Stok: {p.stok} {p.satuan})
+                      {p.name} (Sisa: {p.stock})
                     </option>
                   ))}
                 </select>
               </div>
-
               <div>
-                <label className="font-bold text-[#181b2b] text-xs block mb-1">
-                  Jumlah Tambahan Stok {selectedProductObj ? `(${selectedProductObj.satuan})` : '(Pcs)'}
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    type="number"
-                    step="any"
-                    value={tambahStokProduk}
-                    onChange={(e) => setTambahStokProduk(e.target.value)}
-                    placeholder="Cth: 20"
-                    className="w-full bg-[#F1F2F6] border border-gray-200 rounded-xl p-3 pr-16 font-bold outline-none text-xs"
-                    required
-                  />
-                  <span className="absolute right-3 text-xs font-bold text-gray-500 uppercase bg-gray-200 px-2 py-1 rounded-lg">
-                    {selectedProductObj ? selectedProductObj.satuan : 'Pcs'}
-                  </span>
-                </div>
+                <label className="text-xs text-gray-500 block mb-1">Jumlah Tambahan Stok</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={addProdQty}
+                  onChange={(e) => setAddProdQty(e.target.value)}
+                  placeholder="Contoh: 20"
+                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold outline-none"
+                  required
+                />
               </div>
-
-              <div className="flex gap-2 pt-3 border-t border-[#E9EBED] mt-2">
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddProductModalOpen(false)}
-                  className="flex-1 py-3 border border-[#E9EBED] text-[#181b2b] rounded-xl font-bold cursor-pointer bg-white text-xs"
+                  onClick={() => setShowAddProductModal(false)}
+                  className="flex-1 bg-gray-100 text-gray-600 py-2.5 rounded-xl text-xs font-semibold border-0 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingProd}
-                  className="flex-1 py-3 bg-[#01a684] border-0 text-white rounded-xl font-bold cursor-pointer shadow-sm text-xs"
+                  className="flex-1 bg-[#01A684] text-white py-2.5 rounded-xl text-xs font-semibold border-0 cursor-pointer"
                 >
-                  {submittingProd ? 'Menyimpan...' : 'Tambah Stok'}
+                  Simpan Stok
                 </button>
               </div>
             </form>
@@ -476,73 +547,61 @@ export default function CashierStok() {
         </div>
       )}
 
-      {isAddIngredientModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-3 lg:p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-full shadow-2xl flex flex-col p-6 border border-[#E9EBED]">
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="font-bold text-sm uppercase tracking-wider text-[#181b2b]">Tambah Stok Bahan Baku</h3>
+      {/* MODAL TAMBAH STOK BAHAN BAKU */}
+      {showAddIngModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-xl space-y-4">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold text-[#1A1A1A]">Tambah Stok Bahan Baku</h3>
               <button
                 type="button"
-                onClick={() => setIsAddIngredientModalOpen(false)}
-                className="text-[#86899B] border-0 bg-transparent cursor-pointer"
+                onClick={() => setShowAddIngModal(false)}
+                className="bg-transparent border-0 text-gray-400 cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
-
-            <form onSubmit={handleUpdateIngredientStock} className="flex flex-col gap-3">
+            <form onSubmit={handleAddIngredientStock} className="space-y-3">
               <div>
-                <label className="font-bold text-[#181b2b] text-xs block mb-1">Pilih Nama Bahan Baku</label>
+                <label className="text-xs text-gray-500 block mb-1">Pilih Bahan Baku</label>
                 <select
-                  value={selectedIngredientId}
-                  onChange={(e) => setSelectedIngredientId(e.target.value)}
-                  className="w-full bg-[#F1F2F6] rounded-xl p-3 font-semibold outline-none text-xs border border-gray-200"
-                  required
+                  value={selectedIngId}
+                  onChange={(e) => setSelectedIngId(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold outline-none"
                 >
-                  <option value="">-- Pilih Bahan Yang Sudah Ada --</option>
                   {ingredients.map((i) => (
                     <option key={i.id} value={i.id}>
-                      {i.nama} (Stok: {i.stok} {i.satuan})
+                      {i.name} (Sisa: {i.stock})
                     </option>
                   ))}
                 </select>
               </div>
-
               <div>
-                <label className="font-bold text-[#181b2b] text-xs block mb-1">
-                  Jumlah Tambahan Stok{' '}
-                  {selectedIngredientObj ? `(${selectedIngredientObj.satuan})` : '(kg / Gram / Liter / ml / Pcs / Pack)'}
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    type="number"
-                    step="any"
-                    value={tambahStokBahan}
-                    onChange={(e) => setTambahStokBahan(e.target.value)}
-                    placeholder="Cth: 5"
-                    className="w-full bg-[#F1F2F6] border border-gray-200 rounded-xl p-3 pr-20 font-bold outline-none text-xs"
-                    required
-                  />
-                  <span className="absolute right-3 text-xs font-bold text-gray-500 uppercase bg-gray-200 px-2 py-1 rounded-lg">
-                    {selectedIngredientObj ? selectedIngredientObj.satuan : 'satuan'}
-                  </span>
-                </div>
+                <label className="text-xs text-gray-500 block mb-1">Jumlah Tambahan (Sesuai Satuan Gudang)</label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={addIngQty}
+                  onChange={(e) => setAddIngQty(e.target.value)}
+                  placeholder="Contoh: 5"
+                  className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold outline-none"
+                  required
+                />
               </div>
-
-              <div className="flex gap-2 pt-3 border-t border-[#E9EBED] mt-2">
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddIngredientModalOpen(false)}
-                  className="flex-1 py-3 border border-[#E9EBED] text-[#181b2b] rounded-xl font-bold cursor-pointer bg-white text-xs"
+                  onClick={() => setShowAddIngModal(false)}
+                  className="flex-1 bg-gray-100 text-gray-600 py-2.5 rounded-xl text-xs font-semibold border-0 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingIng}
-                  className="flex-1 py-3 bg-[#01a684] border-0 text-white rounded-xl font-bold cursor-pointer shadow-sm text-xs"
+                  className="flex-1 bg-[#01A684] text-white py-2.5 rounded-xl text-xs font-semibold border-0 cursor-pointer"
                 >
-                  {submittingIng ? 'Menyimpan...' : 'Tambah Stok'}
+                  Simpan Bahan
                 </button>
               </div>
             </form>
