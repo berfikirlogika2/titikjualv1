@@ -9,7 +9,7 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 
 // Owner Pages
-import OwnerDashboard from './pages/OwnerDashboard';
+import OwnerDashboardPage from './pages/OwnerDashboardPage';
 import OwnerLaporan from './pages/OwnerLaporan';
 import OwnerEstimasiPengeluaran from './pages/OwnerEstimasiPengeluaran';
 import OwnerPajak from './pages/OwnerPajak';
@@ -70,7 +70,7 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
 
         {/* Owner Routes */}
-        <Route path="/owner-dashboard" element={<OwnerDashboard />} />
+        <Route path="/owner-dashboard" element={<OwnerDashboardPage />} />
         <Route path="/owner/laporan" element={<OwnerLaporan />} />
         <Route path="/owner/estimasi" element={<OwnerEstimasiPengeluaran />} />
         <Route path="/owner/pajak" element={<OwnerPajak />} />
