@@ -1,129 +1,130 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  User,
+  Store,
+  LogOut,
+  ShieldCheck,
+  ReceiptText,
+} from 'lucide-react';
+import { supabase } from '../supabaseClient';
 
-// Auth & Public Pages
-import LandingPage from './pages/LandingPage';
-import Login from './pages/Login';
-import Register from './pages/Register';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-
-// Owner Pages
-import OwnerDashboard from './pages/OwnerDashboard';
-import OwnerLaporan from './pages/OwnerLaporan';
-import OwnerEstimasiPengeluaran from './pages/OwnerEstimasiPengeluaran';
-import OwnerPajak from './pages/OwnerPajak';
-import OwnerStaf from './pages/OwnerStaf';
-import OwnerDiskon from './pages/OwnerDiskon';
-import OwnerBahan from './pages/OwnerBahan';
-import OwnerProduk from './pages/OwnerProduk';
-import OwnerPengaturan from './pages/OwnerPengaturan';
-import OwnerBantuan from './pages/OwnerBantuan';
-
-// Admin Pages
-import AdminDashboard from './pages/AdminDashboard';
-import AdminTransaksi from './pages/AdminTransaksi';
-import AdminStaf from './pages/AdminStaf';
-import AdminDiskon from './pages/AdminDiskon';
-import AdminBahan from './pages/AdminBahan';
-import AdminProduk from './pages/AdminProduk';
-
-// Cashier Pages
-import CashierDashboard from './pages/CashierDashboard';
-import CashierPesanan from './pages/CashierPesanan';
-import CashierTransaksi from './pages/CashierTransaksi';
-import CashierProfil from './pages/CashierProfil';
-
-export default function App() {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [showInstallBanner, setShowInstallBanner] = useState(false);
+export default function CashierProfil() {
+  const navigate = useNavigate();
+  const [profile, setProfile] = useState({
+    name: localStorage.getItem('nama_lengkap') || 'Kasir',
+    role: (localStorage.getItem('role') || 'KASIR').toUpperCase(),
+    ownerId: localStorage.getItem('owner_id') || 'toko_123',
+    storeName: 'Titik Jual POS',
+    address: '',
+  });
 
   useEffect(() => {
-    const handleBeforeInstallPrompt = (e) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setShowInstallBanner(true);
+    const loadInfo = async () => {
+      try {
+        const ownerId = localStorage.getItem('owner_id') || 'toko_123';
+        const { data: storeData } = await supabase
+          .from('store_settings')
+          .select('*')
+          .eq('owner_id', ownerId)
+          .maybeSingle();
+
+        if (storeData) {
+          setProfile((prev) => ({
+            ...prev,
+            ownerId,
+            storeName: storeData.store_name || storeData.nama_toko || 'Titik Jual POS',
+            address: storeData.address || storeData.alamat || '',
+          }));
+        }
+      } catch (err) {
+        console.error('Gagal memuat profil kasir:', err.message);
+      }
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    };
+    loadInfo();
   }, []);
 
-  const handleInstallClick = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setShowInstallBanner(false);
+  const handleLogout = async () => {
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Abaikan jika sesi lokal
     }
-    setDeferredPrompt(null);
+    localStorage.removeItem('nama_lengkap');
+    localStorage.removeItem('role');
+    navigate('/login');
   };
 
   return (
-    <Router>
-      <Routes>
-        {/* Public & Auth Routes */}
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
+    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-24 font-sans antialiased">
+      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-gray-200/70 px-4 h-14 flex items-center justify-between max-w-2xl mx-auto">
+        <button
+          type="button"
+          onClick={() => navigate('/kasir')}
+          className="w-9 h-9 rounded-full bg-white flex items-center justify-center text-gray-800 shadow-2xs border-0 cursor-pointer"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <h1 className="text-sm font-bold text-[#181b2b]">Profil Kasir</h1>
+        <div className="w-9" />
+      </header>
 
-        {/* Owner Routes */}
-        <Route path="/owner-dashboard" element={<OwnerDashboard />} />
-        <Route path="/owner/laporan" element={<OwnerLaporan />} />
-        <Route path="/owner/estimasi" element={<OwnerEstimasiPengeluaran />} />
-        <Route path="/owner/pajak" element={<OwnerPajak />} />
-        <Route path="/owner/staf" element={<OwnerStaf />} />
-        <Route path="/owner/diskon" element={<OwnerDiskon />} />
-        <Route path="/owner/bahan" element={<OwnerBahan />} />
-        <Route path="/owner/produk" element={<OwnerProduk />} />
-        <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
-        <Route path="/owner/bantuan" element={<OwnerBantuan />} />
-
-        {/* Admin Routes */}
-        <Route path="/admin-dashboard" element={<AdminDashboard />} />
-        <Route path="/admin/transaksi" element={<AdminTransaksi />} />
-        <Route path="/admin/staf" element={<AdminStaf />} />
-        <Route path="/admin/diskon" element={<AdminDiskon />} />
-        <Route path="/admin/bahan" element={<AdminBahan />} />
-        <Route path="/admin/produk" element={<AdminProduk />} />
-        <Route path="/admin/pengaturan" element={<OwnerPengaturan />} />
-
-        {/* Cashier Routes */}
-        <Route path="/kasir" element={<CashierDashboard />} />
-        <Route path="/kasir/pesanan" element={<CashierPesanan />} />
-        <Route path="/kasir/transaksi" element={<CashierTransaksi />} />
-        <Route path="/kasir/profil" element={<CashierProfil />} />
-
-        {/* Fallback Route */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-
-      {showInstallBanner && (
-        <div className="fixed bottom-20 md:bottom-5 right-4 z-50 bg-[#181b2b] text-white px-4 py-3 rounded-2xl shadow-xl border border-white/10 flex items-center gap-3 text-xs">
-          <div>
-            <strong className="font-bold block text-emerald-400">Install Aplikasi POS</strong>
-            <span className="text-[11px] text-slate-300">Akses lebih cepat dari layar utama</span>
+      <main className="max-w-2xl mx-auto p-4 flex flex-col gap-4">
+        <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex items-center gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#01A684] text-white font-black text-lg flex items-center justify-center shrink-0">
+            {(profile.name || 'KS').substring(0, 2).toUpperCase()}
           </div>
-          <button
-            type="button"
-            onClick={handleInstallClick}
-            className="px-3 py-1.5 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
-          >
-            Install
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowInstallBanner(false)}
-            className="text-slate-400 hover:text-white bg-transparent border-0 cursor-pointer font-bold px-1"
-          >
-            ×
-          </button>
+          <div>
+            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-emerald-50 text-[#01A684]">
+              {profile.role}
+            </span>
+            <h2 className="text-base font-black text-[#181b2b] mt-1">{profile.name}</h2>
+            <p className="text-xs text-gray-500">ID Outlet: {profile.ownerId}</p>
+          </div>
         </div>
-      )}
-    </Router>
+
+        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs space-y-3 text-xs">
+          <div className="flex items-center gap-3 text-gray-700">
+            <Store size={16} className="text-[#01A684] shrink-0" />
+            <div>
+              <span className="text-[10px] text-gray-400 block">Nama Outlet</span>
+              <strong className="text-gray-900">{profile.storeName}</strong>
+            </div>
+          </div>
+
+          {profile.address && (
+            <div className="flex items-center gap-3 text-gray-700 pt-2 border-t border-gray-100">
+              <ShieldCheck size={16} className="text-indigo-500 shrink-0" />
+              <div>
+                <span className="text-[10px] text-gray-400 block">Alamat Outlet</span>
+                <strong className="text-gray-900">{profile.address}</strong>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => navigate('/kasir/transaksi')}
+          className="w-full py-3.5 px-4 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200 text-xs font-bold text-gray-800 flex items-center justify-between cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <ReceiptText size={16} className="text-[#01A684]" /> Riwayat Transaksi Kasir
+          </span>
+          <span className="text-[#01A684]">Buka &gt;</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full py-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs border border-rose-200 cursor-pointer flex items-center justify-center gap-2"
+        >
+          <LogOut size={15} />
+          <span>Keluar dari Akun Kasir</span>
+        </button>
+      </main>
+    </div>
   );
 }
