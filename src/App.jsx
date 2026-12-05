@@ -32,7 +32,7 @@ import AdminProduk from './pages/AdminProduk';
 import AdminBahan from './pages/AdminBahan';
 import AdminDiskon from './pages/AdminDiskon';
 import AdminTransaksi from './pages/AdminTransaksi';
-import AdminStaf from './pages/AdminStaf';
+import AdminStaf from './pages/AdminStaf.jsx';
 
 // Halaman Kasir
 import CashierDashboard from './pages/CashierDashboard';
