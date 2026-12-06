@@ -1,54 +1,49 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  TrendingUp,
+  ArrowUpRight,
+  ArrowDownLeft,
+  PieChart,
+  Bell,
   Menu,
+  Wallet,
+  Coffee,
+  Package,
+  Tag,
+  Users,
+  ChevronRight,
+  Sparkles,
+  RefreshCw,
+  Calculator,
   X,
   ArrowLeftRight,
   GitBranch,
   WalletCards,
   Info,
-  TrendingUp,
-  Coins,
-  Plus,
-  CheckCircle2,
   Clock,
-  ShieldAlert,
+  CheckCircle2,
   Building2,
   Smartphone,
-  Mail,
   FileCheck2,
-  LogOut,
-  ChevronRight,
-  RefreshCw,
+  Mail,
 } from 'lucide-react';
-import OwnerBottomNav from './OwnerBottomNav';
 import { supabase } from '../supabaseClient';
-
-const formatRupiah = (val) => {
-  const num = Number(val);
-  if (!Number.isFinite(num)) return '0';
-  return Math.round(num).toLocaleString('id-ID');
-};
+import OwnerBottomNav from './OwnerBottomNav';
 
 export default function OwnerDashboardPage() {
   const navigate = useNavigate();
+  const [activeFilter, setActiveFilter] = useState('Bulan');
+  const [loading, setLoading] = useState(true);
+  const [notificationStatus, setNotificationStatus] = useState('default');
 
+  // Drawer garis 3 & modal menu tambahan
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [activeToolModal, setActiveToolModal] = useState(null); // 'cashflow' | 'branches' | 'ewallet' | 'about' | null
 
-  const [ownerName, setOwnerName] = useState(localStorage.getItem('nama_lengkap') || 'Owner');
-  const [storeName, setStoreName] = useState('Titik Jual POS');
-  const [loadingStats, setLoadingStats] = useState(true);
-
-  const [stats, setStats] = useState({
-    omzetHariIni: 0,
-    pengeluaranHariIni: 0,
-    totalTransaksi: 0,
-  });
-
   // State Pemasukan / Pengeluaran Manual Owner
   const [cfForm, setCfForm] = useState({
-    type: 'Masuk', // 'Masuk' | 'Keluar'
+    type: 'Masuk',
     category: 'Operasional',
     amount: '',
     hppAmount: '',
@@ -56,18 +51,17 @@ export default function OwnerDashboardPage() {
     txDate: new Date().toISOString().split('T')[0],
     notes: '',
   });
-  const [recentCashflow, setRecentCashflow] = useState([]);
   const [savingCf, setSavingCf] = useState(false);
   const [cfMessage, setCfMessage] = useState('');
 
   // State Informasi Cabang (Tahap Pengembangan)
   const [branches, setBranches] = useState([
     {
-      id: 'cabang-utama',
-      name: 'Outlet Pusat',
-      address: 'Jl. Utama No. 1',
-      status: 'Aktif',
-      devNote: 'Outlet utama aktif',
+      id: 'outlet-utama',
+      name: 'Outlet Utama',
+      address: 'Lokasi outlet aktif saat ini',
+      manager: 'Penanggung Jawab Outlet',
+      status: 'Tahap Pengembangan',
     },
   ]);
   const [newBranch, setNewBranch] = useState({
@@ -75,6 +69,7 @@ export default function OwnerDashboardPage() {
     address: '',
     manager: '',
   });
+  const [savingBranch, setSavingBranch] = useState(false);
   const [branchNotice, setBranchNotice] = useState('');
 
   // State Dompet Digital (DANA, GoPay, QRIS - Dalam Proses Pengembangan)
@@ -97,7 +92,7 @@ export default function OwnerDashboardPage() {
     },
     {
       id: 'qris',
-      name: 'QRIS Merchant',
+      name: 'QRIS',
       accountId: '',
       connected: false,
       autoQris: true,
@@ -106,105 +101,334 @@ export default function OwnerDashboardPage() {
   ]);
   const [ewalletNotice, setEwalletNotice] = useState('');
 
+  const [ownerProfile, setOwnerProfile] = useState({
+    name: localStorage.getItem('nama_lengkap') || 'Memuat...',
+    initials: 'OW',
+  });
+
+  const [monthlyEstimate, setMonthlyEstimate] = useState({
+    total: 0,
+    gajiDanKomisi: 0,
+    operasionalTetap: 0,
+  });
+
+  const [dashboardData, setDashboardData] = useState({
+    omzet: 0,
+    pemasukan: 0,
+    pengeluaran: 0,
+    saldo: 0,
+    totalProduk: 0,
+    totalBahan: 0,
+    totalDiskon: 0,
+    totalStaf: 0,
+    totalTransaksi: 0,
+    breakdown: [
+      { label: 'Gaji Staff', pct: '45%', color: 'bg-[#01a684]', textCol: 'text-[#01a684]' },
+      { label: 'Bahan Baku', pct: '25%', color: 'bg-amber-600', textCol: 'text-amber-600' },
+      { label: 'Sewa Tempat', pct: '15%', color: 'bg-teal-500', textCol: 'text-teal-600' },
+      { label: 'Lainnya', pct: '15%', color: 'bg-slate-300', textCol: 'text-slate-500' },
+    ],
+  });
+
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId.trim();
+    if (localId && localId.trim() !== '') return localId;
 
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.user) {
-        const metaOwner = session.user.user_metadata?.owner_id;
-        if (metaOwner) {
-          localStorage.setItem('owner_id', metaOwner);
-          return metaOwner;
-        }
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('owner_id, full_name')
-          .eq('id', session.user.id)
-          .maybeSingle();
-        if (prof?.full_name) setOwnerName(prof.full_name);
-        if (prof?.owner_id) {
-          localStorage.setItem('owner_id', prof.owner_id);
-          return prof.owner_id;
-        }
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user) {
+      const metaOwner = session.user.user_metadata?.owner_id;
+      if (metaOwner) {
+        localStorage.setItem('owner_id', metaOwner);
+        return metaOwner;
       }
-    } catch {
-      // Fallback aman
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('owner_id')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      if (prof?.owner_id) {
+        localStorage.setItem('owner_id', prof.owner_id);
+        return prof.owner_id;
+      }
     }
     return 'toko_123';
   };
 
-  const loadDashboardSummary = useCallback(async () => {
-    setLoadingStats(true);
-    try {
-      const ownerId = await getActiveOwnerId();
-      const now = new Date();
-      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).toISOString();
+  const getInitials = (name) => {
+    if (!name || name === 'Memuat...') return 'OW';
+    const parts = name.trim().split(' ');
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return name.substring(0, 2).toUpperCase();
+  };
 
-      const [{ data: storeData }, { data: txAll }] = await Promise.all([
-        supabase.from('store_settings').select('*').eq('owner_id', ownerId).maybeSingle(),
-        supabase
-          .from('transactions')
-          .select('*')
-          .eq('owner_id', ownerId)
-          .order('created_at', { ascending: false })
-          .limit(100),
-      ]);
-
-      if (storeData?.store_name || storeData?.nama_toko) {
-        setStoreName(storeData.store_name || storeData.nama_toko);
-      }
-
-      const list = Array.isArray(txAll) ? txAll : [];
-      let omzetToday = 0;
-      let keluarToday = 0;
-
-      list.forEach((tx) => {
-        const created = tx?.created_at ? new Date(tx.created_at).toISOString() : '';
-        const isToday = created >= todayStart;
-        const amt = Number(tx?.total_amount ?? tx?.total_pay ?? 0) || 0;
-        const tipe = String(tx?.type || 'Masuk').toLowerCase();
-        const isOut = tipe === 'keluar' || tipe === 'pengeluaran' || tipe === 'expense';
-
-        if (isToday) {
-          if (isOut) keluarToday += amt;
-          else omzetToday += amt;
-        }
-      });
-
-      setStats({
-        omzetHariIni: omzetToday,
-        pengeluaranHariIni: keluarToday,
-        totalTransaksi: list.length,
-      });
-
-      setRecentCashflow(list.slice(0, 6));
-
-      // Muat draf cabang & dompet digital dari localStorage jika ada
-      const savedBranches = localStorage.getItem(`branches_${ownerId}`);
-      if (savedBranches) {
-        const parsed = JSON.parse(savedBranches);
-        if (Array.isArray(parsed) && parsed.length > 0) setBranches(parsed);
-      }
-
-      const savedEwallets = localStorage.getItem(`ewallets_${ownerId}`);
-      if (savedEwallets) {
-        const parsedEw = JSON.parse(savedEwallets);
-        if (Array.isArray(parsedEw) && parsedEw.length > 0) setEwallets(parsedEw);
-      }
-    } catch (err) {
-      console.error('Gagal memuat ringkasan owner dashboard:', err?.message);
-    } finally {
-      setLoadingStats(false);
+  useEffect(() => {
+    if ('Notification' in window) {
+      setNotificationStatus(Notification.permission);
     }
   }, []);
 
+  const handleRequestNotificationPermission = async () => {
+    if (!('Notification' in window)) return;
+    try {
+      const permission = await Notification.requestPermission();
+      setNotificationStatus(permission);
+      if (permission === 'granted') {
+        new Notification('Notifikasi Outlet Diaktifkan', {
+          body: 'Notifikasi transaksi real-time aktif.',
+          icon: '/favicon.ico',
+        });
+      }
+    } catch (err) {
+      console.error('Gagal meminta izin notifikasi:', err);
+    }
+  };
+
+  const loadExtraDrawerData = async (ownerId) => {
+    // 1. Muat cabang dari Supabase jika tabel branches tersedia, lalu fallback ke localStorage
+    const localBranchRaw = localStorage.getItem(`owner_branches_${ownerId}`);
+    let localBranchList = null;
+    if (localBranchRaw) {
+      try {
+        const parsed = JSON.parse(localBranchRaw);
+        if (Array.isArray(parsed) && parsed.length > 0) localBranchList = parsed;
+      } catch {
+        // Abaikan error parse lokal
+      }
+    }
+
+    try {
+      const { data: dbBranches, error } = await supabase
+        .from('branches')
+        .select('*')
+        .eq('owner_id', ownerId)
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(dbBranches) && dbBranches.length > 0) {
+        const mapped = dbBranches.map((b) => ({
+          id: b.id,
+          name: b.name || b.nama_cabang || 'Cabang',
+          address: b.address || b.alamat || 'Alamat belum dilengkapi',
+          manager: b.manager || b.pic || 'Belum ditugaskan',
+          status: b.status || 'Tahap Pengembangan',
+        }));
+        setBranches(mapped);
+        localStorage.setItem(`owner_branches_${ownerId}`, JSON.stringify(mapped));
+      } else if (localBranchList) {
+        setBranches(localBranchList);
+      }
+    } catch {
+      if (localBranchList) setBranches(localBranchList);
+    }
+
+    // 2. Muat pengaturan dompet digital dari Supabase jika ada, fallback ke localStorage
+    const localEwRaw = localStorage.getItem(`owner_ewallets_${ownerId}`);
+    if (localEwRaw) {
+      try {
+        const parsedEw = JSON.parse(localEwRaw);
+        if (Array.isArray(parsedEw) && parsedEw.length > 0) setEwallets(parsedEw);
+      } catch {
+        // Abaikan error parse lokal
+      }
+    }
+
+    try {
+      const { data: dbEw, error: ewErr } = await supabase
+        .from('digital_wallets')
+        .select('*')
+        .eq('owner_id', ownerId);
+
+      if (!ewErr && Array.isArray(dbEw) && dbEw.length > 0) {
+        setEwallets((prev) =>
+          prev.map((item) => {
+            const match = dbEw.find(
+              (row) => String(row.provider || row.wallet_name || row.id || '').toLowerCase() === item.id
+            );
+            if (!match) return item;
+            return {
+              ...item,
+              accountId: match.account_id ?? item.accountId,
+              connected: Boolean(match.connected ?? item.connected),
+              autoQris: match.auto_qris !== false,
+              autoSettlement: match.auto_settlement !== false,
+            };
+          })
+        );
+      }
+    } catch {
+      // Fallback aman ke state/localStorage
+    }
+  };
+
+  const loadDashboardAll = async () => {
+    setLoading(true);
+    try {
+      const currentOwnerId = await getActiveOwnerId();
+      await loadExtraDrawerData(currentOwnerId);
+
+      let fetchedName = localStorage.getItem('nama_lengkap') || '';
+
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (session?.user) {
+        const { data: profileById } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', session.user.id)
+          .maybeSingle();
+
+        fetchedName = profileById?.full_name || session.user.user_metadata?.full_name || fetchedName;
+      }
+
+      if (!fetchedName) {
+        const { data: profileByOwnerId } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('owner_id', currentOwnerId)
+          .eq('role', 'owner')
+          .limit(1)
+          .maybeSingle();
+
+        fetchedName = profileByOwnerId?.full_name || 'Owner Outlet';
+      }
+
+      setOwnerProfile({
+        name: fetchedName,
+        initials: getInitials(fetchedName),
+      });
+
+      const now = new Date();
+      let txQuery = supabase
+        .from('transactions')
+        .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
+        .eq('owner_id', currentOwnerId);
+
+      if (activeFilter === 'Minggu') {
+        const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        txQuery = txQuery.gte('created_at', weekAgo);
+      } else if (activeFilter === 'Bulan') {
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfMonth);
+      } else if (activeFilter === 'Tahun') {
+        const startOfYear = new Date(now.getFullYear(), 0, 1).toISOString();
+        txQuery = txQuery.gte('created_at', startOfYear);
+      }
+
+      const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+      const [
+        { data: txs },
+        { data: monthlyTxs },
+        { data: staffData },
+        { data: estData },
+        { count: prodCount },
+        { count: bahanCount },
+        { count: diskonCount },
+        { count: stafCount },
+      ] = await Promise.all([
+        txQuery,
+        supabase
+          .from('transactions')
+          .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
+          .eq('owner_id', currentOwnerId)
+          .gte('created_at', startOfCurrentMonth),
+        supabase.from('profiles').select('*').eq('owner_id', currentOwnerId),
+        supabase.from('monthly_expense_estimates').select('*').eq('owner_id', currentOwnerId).maybeSingle(),
+        supabase.from('products').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+      ]);
+
+      let totalOmzet = 0;
+      let totalKeluar = 0;
+      let countTrx = 0;
+
+      (txs || []).forEach((curr) => {
+        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const type = curr.type || 'Masuk';
+        if (type === 'Masuk') {
+          totalOmzet += amount;
+          countTrx++;
+        } else if (type === 'Keluar') {
+          totalKeluar += amount;
+        }
+      });
+
+      const netSaldo = totalOmzet - totalKeluar;
+
+      const validMonthlySales = (monthlyTxs || []).filter(
+        (t) => (t.type || 'Masuk').toLowerCase() !== 'keluar'
+      );
+
+      let sumGajiKomisi = 0;
+      (staffData || []).forEach((st) => {
+        const gaji =
+          Number(st.gaji_pokok || 0) + Number(st.uang_makan || 0) + Number(st.tunjangan || 0);
+        const sName = (st.full_name || st.username || '').trim().toLowerCase();
+        const role = (st.role || 'kasir').toLowerCase();
+
+        const achieved = validMonthlySales
+          .filter((t) => {
+            if (role === 'owner' || role === 'admin') return true;
+            return (
+              (t.cashier_name || '').trim().toLowerCase() === sName ||
+              (t.staff_helper || '').trim().toLowerCase() === sName
+            );
+          })
+          .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+
+        const target = Number(st.target_omzet || 5000000);
+        const rate = Number(st.komisi_persen ?? 2);
+        const wajibTarget = st.wajib_target !== false;
+        const komisi =
+          achieved > 0 && (!wajibTarget || achieved >= target)
+            ? Math.round((achieved * rate) / 100)
+            : 0;
+
+        sumGajiKomisi += gaji + komisi;
+      });
+
+      const operasionalTetap = estData
+        ? Number(estData.listrik_air || 0) +
+          Number(estData.sewa_tempat || 0) +
+          Number(estData.internet_wifi || 0) +
+          Number(estData.maintenance || 0) +
+          Number(estData.lainnya || 0)
+        : 0;
+
+      setMonthlyEstimate({
+        total: sumGajiKomisi + operasionalTetap,
+        gajiDanKomisi: sumGajiKomisi,
+        operasionalTetap,
+      });
+
+      setDashboardData((prev) => ({
+        ...prev,
+        omzet: totalOmzet,
+        pemasukan: totalOmzet,
+        pengeluaran: totalKeluar,
+        saldo: netSaldo,
+        totalProduk: prodCount || 0,
+        totalBahan: bahanCount || 0,
+        totalDiskon: diskonCount || 0,
+        totalStaf: stafCount || 0,
+        totalTransaksi: countTrx,
+      }));
+    } catch (err) {
+      console.error('Gagal mengambil data dashboard:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    loadDashboardSummary();
-  }, [loadDashboardSummary]);
+    loadDashboardAll();
+  }, [activeFilter]);
 
   const openMenuTool = (toolKey) => {
     setIsDrawerOpen(false);
@@ -214,7 +438,7 @@ export default function OwnerDashboardPage() {
     setActiveToolModal(toolKey);
   };
 
-  // Simpan Pemasukan / Pengeluaran terintegrasi ke tabel transactions
+  // Simpan Pemasukan / Pengeluaran manual dari Owner ke tabel transactions Supabase
   const handleSaveCashflow = async (e) => {
     e.preventDefault();
     const numericAmount = Number(String(cfForm.amount).replace(/[^0-9]/g, ''));
@@ -232,6 +456,9 @@ export default function OwnerDashboardPage() {
         ? new Date(`${cfForm.txDate}T${new Date().toTimeString().slice(0, 8)}`).toISOString()
         : new Date().toISOString();
 
+      const actorLabel =
+        ownerProfile.name && ownerProfile.name !== 'Memuat...' ? ownerProfile.name : 'Owner';
+
       const payload = {
         owner_id: ownerId,
         type: cfForm.type, // 'Masuk' | 'Keluar'
@@ -240,8 +467,8 @@ export default function OwnerDashboardPage() {
         total_pay: numericAmount,
         hpp: cfForm.type === 'Keluar' ? (numericHpp > 0 ? numericHpp : numericAmount) : numericHpp,
         payment_method: cfForm.paymentMethod,
-        cashier_name: ownerName,
-        actor_name: ownerName,
+        cashier_name: actorLabel,
+        actor_name: actorLabel,
         actor_role: 'OWNER',
         notes: cfForm.notes?.trim() || `${cfForm.type} Manual (${cfForm.category})`,
         created_at: isoDate,
@@ -249,28 +476,27 @@ export default function OwnerDashboardPage() {
 
       const { error } = await supabase.from('transactions').insert([payload]);
       if (error) {
-        // Fallback jika kolom hpp / category / actor_role belum ada di skema tabel transactions
-        const { error: fallbackError } = await supabase.from('transactions').insert([
+        const { error: fallbackErr } = await supabase.from('transactions').insert([
           {
             owner_id: ownerId,
             type: cfForm.type,
             total_amount: numericAmount,
             total_pay: numericAmount,
             payment_method: cfForm.paymentMethod,
-            cashier_name: ownerName,
+            cashier_name: actorLabel,
             notes: `[${cfForm.category}] ${cfForm.notes?.trim() || `${cfForm.type} Manual Owner`}${
               numericHpp > 0 ? ` | HPP: ${numericHpp}` : ''
             }`,
             created_at: isoDate,
           },
         ]);
-        if (fallbackError) throw fallbackError;
+        if (fallbackErr) throw fallbackErr;
       }
 
       setCfMessage(
-        `Transaksi ${cfForm.type === 'Masuk' ? 'Pemasukan' : 'Pengeluaran'} sebesar Rp ${formatRupiah(
+        `Transaksi ${cfForm.type === 'Masuk' ? 'Pemasukan' : 'Pengeluaran'} Rp ${Number(
           numericAmount
-        )} berhasil dicatat dan disinkronkan.`
+        ).toLocaleString('id-ID')} tersimpan ke tabel transactions.`
       );
       setCfForm((prev) => ({
         ...prev,
@@ -278,7 +504,7 @@ export default function OwnerDashboardPage() {
         hppAmount: '',
         notes: '',
       }));
-      await loadDashboardSummary();
+      await loadDashboardAll();
     } catch (err) {
       setCfMessage(`Gagal menyimpan transaksi: ${err?.message || 'Terjadi kesalahan'}`);
     } finally {
@@ -286,7 +512,7 @@ export default function OwnerDashboardPage() {
     }
   };
 
-  // Tambah cabang (status tahap pengembangan)
+  // Simpan cabang baru (status Tahap Pengembangan) ke Supabase bila tabel branches ada, atau localStorage
   const handleAddBranch = async (e) => {
     e.preventDefault();
     if (!newBranch.name.trim()) {
@@ -294,242 +520,458 @@ export default function OwnerDashboardPage() {
       return;
     }
 
-    const ownerId = await getActiveOwnerId();
-    const item = {
-      id: `branch-${Date.now()}`,
-      name: newBranch.name.trim(),
-      address: newBranch.address.trim() || 'Alamat belum dilengkapi',
-      manager: newBranch.manager.trim() || 'Belum ditugaskan',
-      status: 'Tahap Pengembangan',
-      devNote: 'Fitur manajemen cabang multi-outlet sedang dalam tahap pengembangan.',
-    };
+    setSavingBranch(true);
+    setBranchNotice('');
+    try {
+      const ownerId = await getActiveOwnerId();
+      const draftItem = {
+        id: `branch-${Date.now()}`,
+        name: newBranch.name.trim(),
+        address: newBranch.address.trim() || 'Alamat belum dilengkapi',
+        manager: newBranch.manager.trim() || 'Belum ditugaskan',
+        status: 'Tahap Pengembangan',
+      };
 
-    const updated = [...branches, item];
-    setBranches(updated);
-    localStorage.setItem(`branches_${ownerId}`, JSON.stringify(updated));
-    setNewBranch({ name: '', address: '', manager: '' });
-    setBranchNotice(
-      `Draf cabang "${item.name}" ditambahkan dengan status Tahap Pengembangan.`
-    );
+      let savedToDb = false;
+      try {
+        const { data: inserted, error } = await supabase
+          .from('branches')
+          .insert([
+            {
+              owner_id: ownerId,
+              name: draftItem.name,
+              address: draftItem.address,
+              manager: draftItem.manager,
+              status: 'Tahap Pengembangan',
+            },
+          ])
+          .select()
+          .maybeSingle();
+
+        if (!error && inserted?.id) {
+          draftItem.id = inserted.id;
+          savedToDb = true;
+        }
+      } catch {
+        savedToDb = false;
+      }
+
+      const updated = [draftItem, ...branches];
+      setBranches(updated);
+      localStorage.setItem(`owner_branches_${ownerId}`, JSON.stringify(updated));
+      setNewBranch({ name: '', address: '', manager: '' });
+      setBranchNotice(
+        savedToDb
+          ? `Cabang "${draftItem.name}" tersimpan (Tahap Pengembangan).`
+          : `Draf cabang "${draftItem.name}" tersimpan lokal (Tahap Pengembangan).`
+      );
+    } finally {
+      setSavingBranch(false);
+    }
   };
 
-  // Toggle konektivitas Dompet Digital (Dalam Proses Pengembangan)
-  const handleToggleEwallet = async (id, field) => {
+  // Update & simpan konektivitas Dompet Digital (DANA, GoPay, QRIS - Dalam Proses Pengembangan)
+  const persistEwallets = async (nextList) => {
     const ownerId = await getActiveOwnerId();
-    const updated = ewallets.map((item) => {
-      if (item.id !== id) return item;
-      return {
-        ...item,
-        [field]: !item[field],
-      };
-    });
-    setEwallets(updated);
-    localStorage.setItem(`ewallets_${ownerId}`, JSON.stringify(updated));
+    setEwallets(nextList);
+    localStorage.setItem(`owner_ewallets_${ownerId}`, JSON.stringify(nextList));
+
+    try {
+      for (const ew of nextList) {
+        await supabase.from('digital_wallets').upsert(
+          {
+            owner_id: ownerId,
+            provider: ew.id,
+            account_id: ew.accountId,
+            connected: ew.connected,
+            auto_qris: ew.autoQris,
+            auto_settlement: ew.autoSettlement,
+            status: 'Dalam Proses Pengembangan',
+          },
+          { onConflict: 'owner_id,provider' }
+        );
+      }
+    } catch {
+      // Fallback aman ke state & localStorage jika tabel belum ada
+    }
+  };
+
+  const handleToggleEwallet = async (id, field) => {
+    const nextList = ewallets.map((item) =>
+      item.id === id ? { ...item, [field]: !item[field] } : item
+    );
+    await persistEwallets(nextList);
     setEwalletNotice(
-      'Pengaturan konektivitas dompet digital tersimpan. Integrasi live QRIS & penarikan dana otomatis sedang dalam proses pengembangan.'
+      'Izin konektivitas dompet digital tersimpan. Integrasi transaksi kasir QRIS & tagihan keluar masih dalam proses pengembangan.'
     );
   };
 
   const handleEwalletAccountChange = async (id, value) => {
-    const ownerId = await getActiveOwnerId();
-    const updated = ewallets.map((item) =>
+    const nextList = ewallets.map((item) =>
       item.id === id ? { ...item, accountId: value } : item
     );
-    setEwallets(updated);
-    localStorage.setItem(`ewallets_${ownerId}`, JSON.stringify(updated));
+    await persistEwallets(nextList);
   };
 
-  const handleLogout = async () => {
-    try {
-      await supabase.auth.signOut();
-    } catch {
-      // Abaikan
-    }
-    navigate('/login');
-  };
-
-  const quickNavCards = [
-    { label: 'Laporan Keuangan', desc: 'Omzet, HPP, grafik & aset', path: '/owner/laporan' },
-    { label: 'Manajemen Staf', desc: 'Komisi role, target & biodata', path: '/owner/staf' },
-    { label: 'Produk & Resep', desc: 'Katalog, stok & HPP produk', path: '/owner/produk' },
-    { label: 'Bahan Baku', desc: 'Stok gudang & harga beli', path: '/owner/bahan' },
-    { label: 'Diskon & Promo', desc: 'Voucher & kuota kasir', path: '/owner/diskon' },
-    { label: 'Pengaturan Toko', desc: 'Profil toko, pajak & sistem', path: '/owner/pengaturan' },
-  ];
-
-  const drawerExtraMenus = [
-    {
-      key: 'cashflow',
-      label: 'Pemasukan / Pengeluaran',
-      badge: 'Terintegrasi',
-      desc: 'Catat uang masuk/keluar manual & sinkron ke laporan',
-      icon: ArrowLeftRight,
-    },
-    {
-      key: 'branches',
-      label: 'Informasi Cabang',
-      badge: 'Tahap Pengembangan',
-      desc: 'Buka cabang baru & kelola multi-outlet',
-      icon: GitBranch,
-    },
-    {
-      key: 'ewallet',
-      label: 'Dompet Digital',
-      badge: 'Proses Pengembangan',
-      desc: 'Konektivitas DANA, GoPay & QRIS kasir',
-      icon: WalletCards,
-    },
-    {
-      key: 'about',
-      label: 'Tentang',
-      badge: 'Info & S&K',
-      desc: 'Tujuan aplikasi, syarat & ketentuan, kontak',
-      icon: Info,
-    },
-  ];
+  const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
-      {/* HEADER DENGAN GARIS 3 */}
-      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/60 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
-        <div className="h-12 lg:h-16 flex items-center justify-between max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
-          <button
-            type="button"
-            onClick={() => setIsDrawerOpen(true)}
-            aria-label="Buka Menu Tambahan"
-            className="w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-[#181b2b] flex items-center justify-center shadow-2xs border border-gray-200/70 cursor-pointer transition-colors"
-          >
-            <Menu size={18} />
-          </button>
-
-          <div className="text-center">
-            <h1 className="text-xs lg:text-sm font-black uppercase tracking-wider text-[#181b2b]">
-              Dashboard Owner
-            </h1>
-            <p className="text-[10px] text-gray-500 font-semibold truncate max-w-[200px]">
-              {storeName} • {ownerName}
-            </p>
+      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
+        <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(true)}
+              aria-label="Buka Menu Tambahan"
+              className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-[#181b2b] hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer border-0 bg-transparent"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 lg:w-9 lg:h-9 rounded-full bg-emerald-100 border border-emerald-200 text-[#01a684] font-bold flex items-center justify-center text-xs shadow-2xs">
+                {ownerProfile.initials}
+              </div>
+              <div>
+                <h1 className="text-[11px] lg:text-xs font-bold text-[#181b2b] leading-tight">
+                  Halo, {ownerProfile.name}
+                </h1>
+                <p className="text-[8px] lg:text-[9px] text-[#86899B] font-medium">Owner Outlet</p>
+              </div>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={loadDashboardSummary}
-            aria-label="Refresh Ringkasan"
-            className="w-9 h-9 rounded-xl bg-white hover:bg-emerald-50 text-[#01A684] flex items-center justify-center shadow-2xs border border-gray-200/70 cursor-pointer transition-colors"
-          >
-            <RefreshCw size={15} className={loadingStats ? 'animate-spin' : ''} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadDashboardAll}
+              className="w-9 h-9 flex items-center justify-center rounded-full bg-white hover:bg-slate-100 text-[#01a684] transition-colors cursor-pointer border-0"
+              title="Refresh Data"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={handleRequestNotificationPermission}
+              className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer relative border-0 ${
+                notificationStatus === 'granted' ? 'bg-emerald-50 text-[#01a684]' : 'bg-white hover:bg-slate-100 text-[#181b2b]'
+              }`}
+              title="Aktifkan Notifikasi Perangkat"
+            >
+              <Bell size={16} />
+              {notificationStatus !== 'granted' && (
+                <span className="w-2 h-2 rounded-full bg-amber-500 absolute top-1.5 right-1.5 border-2 border-[#F1F2F6]" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* KONTEN UTAMA OWNER DASHBOARD */}
-      <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col gap-4 lg:gap-6">
-        <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-3xl p-5 lg:p-7 shadow-md flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-                RINGKASAN OPERASIONAL HARI INI
-              </span>
-              <h2 className="text-2xl lg:text-3xl font-black mt-1 tabular-nums">
-                {loadingStats ? 'Memuat...' : `Rp ${formatRupiah(stats.omzetHariIni)}`}
-              </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Omzet masuk hari ini • {stats.totalTransaksi} riwayat transaksi tercatat
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openMenuTool('cashflow')}
-              className="px-3 py-2 rounded-xl bg-[#01A684] hover:bg-[#019274] text-white text-xs font-bold border-0 cursor-pointer flex items-center gap-1.5 shrink-0 shadow-sm"
-            >
-              <Plus size={14} /> Masuk / Keluar
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 text-xs">
-            <div>
-              <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                Pengeluaran Hari Ini
-              </span>
-              <strong className="text-sm font-extrabold text-rose-300 tabular-nums">
-                Rp {formatRupiah(stats.pengeluaranHariIni)}
-              </strong>
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                Akses Menu Garis 3
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsDrawerOpen(true)}
-                className="text-xs font-bold text-emerald-300 hover:underline bg-transparent border-0 p-0 cursor-pointer"
-              >
-                Kas, Cabang, E-Wallet &amp; Tentang &gt;
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* SHORTCUT MENU TAMBAHAN (GARIS 3) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {drawerExtraMenus.map((m) => {
-            const Icon = m.icon;
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => openMenuTool(m.key)}
-                className="bg-white hover:bg-emerald-50/40 rounded-2xl p-3.5 border border-gray-100 shadow-2xs text-left cursor-pointer transition-all flex flex-col justify-between gap-2"
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 text-[#01A684] flex items-center justify-center shrink-0">
-                    <Icon size={16} />
-                  </div>
-                  <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 truncate">
-                    {m.badge}
+      <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
+        <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-6 border border-white/90 shadow-xs relative overflow-hidden">
+            <div className="flex justify-between items-start mb-1">
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider flex items-center gap-1">
+                  <Sparkles size={11} className="text-[#01a684]" /> TOTAL OMZET BISNIS • {activeFilter.toUpperCase()}
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <h2 className="text-xl lg:text-3xl font-black text-[#181b2b] tracking-tight tabular-nums">
+                    {loading ? 'Memuat...' : `Rp ${formatRp(dashboardData.omzet)}`}
+                  </h2>
+                  <span className="text-[9px] lg:text-[10px] font-extrabold text-[#01a684] bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-0.5">
+                    <TrendingUp size={10} /> Aktif
                   </span>
                 </div>
-                <div>
-                  <strong className="text-xs font-extrabold text-[#181b2b] block">{m.label}</strong>
-                  <span className="text-[10px] text-gray-500 line-clamp-1">{m.desc}</span>
-                </div>
+              </div>
+            </div>
+
+            <div className="relative h-24 lg:h-32 w-full mt-3">
+              <svg className="w-full h-full overflow-visible" viewBox="0 0 300 100" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#01a684" stopOpacity="0.35" />
+                    <stop offset="100%" stopColor="#01a684" stopOpacity="0.0" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10 L 300 100 L 0 100 Z"
+                  fill="url(#chartGradient)"
+                />
+                <path
+                  d="M 0 70 Q 50 50, 100 80 T 200 30 T 300 10"
+                  fill="none"
+                  stroke="#01a684"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
+          </div>
+
+          <div className="bg-white/60 backdrop-blur-md p-1.5 rounded-2xl border border-white/80 flex shadow-2xs">
+            {['Minggu', 'Bulan', 'Tahun'].map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveFilter(tab)}
+                className={`flex-1 py-2 rounded-xl text-[11px] lg:text-xs transition-all duration-200 cursor-pointer text-center border-0 ${
+                  activeFilter === tab
+                    ? 'bg-[#181b2b] text-white font-bold shadow-xs scale-[1.01]'
+                    : 'text-[#86899B] font-medium hover:text-[#181b2b] bg-transparent'
+                }`}
+              >
+                {tab}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
+            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+              <div className="flex justify-between items-center mb-1.5">
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">PEMASUKAN</span>
+                <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                  <ArrowDownLeft size={12} />
+                </div>
+              </div>
+              <div>
+                <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
+                  {loading ? '...' : `Rp ${formatRp(dashboardData.pemasukan)}`}
+                </div>
+                <span className="text-[9px] text-slate-500 font-medium block mt-1">
+                  {dashboardData.totalTransaksi} Transaksi Berhasil
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+              <div className="flex justify-between items-center mb-1.5">
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">PENGELUARAN</span>
+                <div className="w-5 h-5 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
+                  <ArrowUpRight size={12} />
+                </div>
+              </div>
+              <div>
+                <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
+                  {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
+                </div>
+                <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
+              </div>
+            </div>
+          </div>
+
+          {/* CARD ESTIMASI PENGELUARAN BULANAN */}
+          <div
+            onClick={() => navigate('/owner/estimasi-pengeluaran')}
+            className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white/90 shadow-xs cursor-pointer hover:border-[#01a684] transition-all flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-[#86899B] flex items-center gap-1.5">
+                  <Calculator size={12} className="text-rose-500" /> ESTIMASI PENGELUARAN BULANAN
+                </span>
+                <h3 className="text-lg lg:text-2xl font-black text-[#181b2b] tabular-nums mt-0.5">
+                  {loading ? '...' : `Rp ${formatRp(monthlyEstimate.total)}`}
+                </h3>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-[11px] font-bold flex items-center gap-1 shrink-0">
+                Detail &amp; Atur <ChevronRight size={13} />
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E9EBED] text-xs">
+              <div className="bg-[#F1F2F6] rounded-xl p-2.5">
+                <span className="text-[9px] font-bold uppercase text-[#86899B] block">Gaji &amp; Komisi Tim</span>
+                <strong className="text-xs text-[#181b2b] tabular-nums">
+                  Rp {formatRp(monthlyEstimate.gajiDanKomisi)}
+                </strong>
+              </div>
+              <div className="bg-[#F1F2F6] rounded-xl p-2.5">
+                <span className="text-[9px] font-bold uppercase text-[#86899B] block">Listrik, Sewa &amp; Maintenance</span>
+                <strong className="text-xs text-[#181b2b] tabular-nums">
+                  Rp {formatRp(monthlyEstimate.operasionalTetap)}
+                </strong>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* MENU MODUL UTAMA */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {quickNavCards.map((card) => (
-            <button
-              key={card.path}
-              type="button"
-              onClick={() => navigate(card.path)}
-              className="bg-white hover:bg-slate-50 rounded-2xl p-4 border border-gray-100 shadow-2xs flex items-center justify-between text-left cursor-pointer transition-all"
-            >
+        <div className="lg:col-span-5 flex flex-col gap-3 lg:gap-5 w-full">
+          <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-6 shadow-md relative overflow-hidden flex items-center">
+            <div className="relative z-10 w-full flex justify-between items-start">
               <div>
-                <strong className="text-xs lg:text-sm font-extrabold text-[#181b2b] block">
-                  {card.label}
-                </strong>
-                <span className="text-[11px] text-gray-500">{card.desc}</span>
+                <span className="text-[9px] lg:text-[10px] font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
+                  <Wallet size={12} className="text-[#01a684]" /> SALDO KAS BERSIH (NET BALANCE)
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <h3 className="text-xl lg:text-2xl font-black tabular-nums tracking-tight">
+                    {loading ? '...' : `Rp ${formatRp(dashboardData.saldo)}`}
+                  </h3>
+                  <span className="text-[9px] font-bold text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30">
+                    Aman
+                  </span>
+                </div>
               </div>
-              <ChevronRight size={16} className="text-[#01A684] shrink-0" />
-            </button>
-          ))}
+            </div>
+          </div>
+
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-2.5">
+            <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
+              <PieChart size={14} className="text-[#01a684]" /> Highlight Modul Outlet
+            </h3>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div
+                onClick={() => navigate('/owner/produk')}
+                className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                    <Coffee size={14} />
+                  </div>
+                  <div>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Produk</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalProduk} Menu</strong>
+                  </div>
+                </div>
+                <ChevronRight size={14} className="text-slate-400" />
+              </div>
+
+              <div
+                onClick={() => navigate('/owner/bahan')}
+                className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                    <Package size={14} />
+                  </div>
+                  <div>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Bahan</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalBahan} Item</strong>
+                  </div>
+                </div>
+                <ChevronRight size={14} className="text-slate-400" />
+              </div>
+
+              <div
+                onClick={() => navigate('/owner/diskon')}
+                className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                    <Tag size={14} />
+                  </div>
+                  <div>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Diskon</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalDiskon} Promo</strong>
+                  </div>
+                </div>
+                <ChevronRight size={14} className="text-slate-400" />
+              </div>
+
+              <div
+                onClick={() => navigate('/owner/staf')}
+                className="bg-[#F1F2F6] hover:bg-emerald-50 p-2.5 rounded-xl border border-[#E9EBED] cursor-pointer transition-all flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
+                    <Users size={14} />
+                  </div>
+                  <div>
+                    <span className="text-[8px] text-[#86899B] font-bold block uppercase">Staf</span>
+                    <strong className="text-xs text-[#181b2b]">{dashboardData.totalStaf} Anggota</strong>
+                  </div>
+                </div>
+                <ChevronRight size={14} className="text-slate-400" />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs">
+            <div className="flex justify-between items-center mb-3">
+              <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
+                <PieChart size={14} className="text-[#01a684]" /> Rincian Pengeluaran
+              </h3>
+              <span className="text-[9px] font-extrabold text-[#01a684] bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                {activeFilter}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="relative w-24 h-24 lg:w-28 lg:h-28 shrink-0 flex items-center justify-center">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
+                  <path
+                    className="text-slate-100"
+                    strokeWidth="4.5"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-[#01a684]"
+                    strokeDasharray="45, 100"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-amber-600"
+                    strokeDasharray="25, 100"
+                    strokeDashoffset="-45"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                  <path
+                    className="text-teal-500"
+                    strokeDasharray="15, 100"
+                    strokeDashoffset="-70"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    stroke="currentColor"
+                    fill="none"
+                    d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-1">
+                  <span className="text-[7px] font-bold text-[#86899B] uppercase">Total</span>
+                  <span className="text-[9px] font-black text-[#181b2b] leading-tight">
+                    Rp {formatRp(dashboardData.pengeluaran)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 flex flex-col gap-1.5">
+                {dashboardData.breakdown.map((item, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full ${item.color}`} />
+                      <span className="font-bold text-[#181b2b] text-[10px]">{item.label}</span>
+                    </div>
+                    <span className={`font-black text-[10px] ${item.textCol}`}>{item.pct}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </main>
 
-      {/* DRAWER MENU GARIS 3 */}
+      {/* DRAWER MENU GARIS 3 DI HEADER KIRI ATAS */}
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex">
-          <div className="w-80 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col justify-between p-4 overflow-y-auto">
+          <div className="w-80 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col justify-between p-4 overflow-y-auto text-xs">
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#01A684] block">
-                    MENU TAMBAHAN OWNER
+                    MENU OWNER
                   </span>
-                  <h2 className="text-sm font-black text-[#181b2b]">{storeName}</h2>
+                  <h2 className="text-sm font-black text-[#181b2b]">{ownerProfile.name}</h2>
                 </div>
                 <button
                   type="button"
@@ -541,48 +983,94 @@ export default function OwnerDashboardPage() {
               </div>
 
               <div className="space-y-2">
-                {drawerExtraMenus.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => openMenuTool(item.key)}
-                      className="w-full p-3 rounded-2xl bg-[#F8F9FB] hover:bg-emerald-50/70 border border-gray-100 text-left cursor-pointer transition-all flex items-start gap-3"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-white text-[#01A684] flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
-                        <Icon size={17} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <strong className="text-xs font-extrabold text-[#181b2b] truncate">
-                            {item.label}
-                          </strong>
-                        </div>
-                        <span className="text-[9px] font-bold text-[#01A684] block mt-0.5">
-                          {item.badge}
-                        </span>
-                        <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
-                          {item.desc}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => openMenuTool('cashflow')}
+                  className="w-full p-3 rounded-2xl bg-[#F8F9FB] hover:bg-emerald-50/70 border border-gray-100 text-left cursor-pointer transition-all flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-white text-[#01A684] flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
+                    <ArrowLeftRight size={17} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-extrabold text-[#181b2b] block">
+                      Pemasukan / Pengeluaran
+                    </strong>
+                    <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      Catat uang masuk/keluar manual &amp; sinkron dengan transaksi.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openMenuTool('branches')}
+                  className="w-full p-3 rounded-2xl bg-[#F8F9FB] hover:bg-emerald-50/70 border border-gray-100 text-left cursor-pointer transition-all flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-white text-[#01A684] flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
+                    <GitBranch size={17} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-extrabold text-[#181b2b] block">
+                      Informasi Cabang
+                    </strong>
+                    <span className="text-[9px] font-bold text-amber-600 block mt-0.5">
+                      Tahap Pengembangan
+                    </span>
+                    <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      Buka cabang baru &amp; kelola daftar cabang outlet.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openMenuTool('ewallet')}
+                  className="w-full p-3 rounded-2xl bg-[#F8F9FB] hover:bg-emerald-50/70 border border-gray-100 text-left cursor-pointer transition-all flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-white text-[#01A684] flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
+                    <WalletCards size={17} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-extrabold text-[#181b2b] block">
+                      Dompet Digital
+                    </strong>
+                    <span className="text-[9px] font-bold text-amber-600 block mt-0.5">
+                      Dalam Proses Pengembangan
+                    </span>
+                    <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      Izin konektivitas DANA, GoPay &amp; QRIS kasir.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openMenuTool('about')}
+                  className="w-full p-3 rounded-2xl bg-[#F8F9FB] hover:bg-emerald-50/70 border border-gray-100 text-left cursor-pointer transition-all flex items-start gap-3"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-white text-[#01A684] flex items-center justify-center shadow-2xs shrink-0 mt-0.5">
+                    <Info size={17} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <strong className="text-xs font-extrabold text-[#181b2b] block">
+                      Tentang
+                    </strong>
+                    <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      Tujuan aplikasi, syarat &amp; ketentuan, serta kontak developer.
+                    </p>
+                  </div>
+                </button>
               </div>
             </div>
 
-            <div className="pt-4 border-t border-gray-100 space-y-2">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full py-2.5 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold border-0 cursor-pointer flex items-center justify-center gap-2"
-              >
-                <LogOut size={14} /> Keluar Akun
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(false)}
+              className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border-0 cursor-pointer mt-4"
+            >
+              Tutup Menu
+            </button>
           </div>
-
           <div className="flex-1" onClick={() => setIsDrawerOpen(false)} />
         </div>
       )}
@@ -594,10 +1082,10 @@ export default function OwnerDashboardPage() {
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold uppercase text-[#01A684] block">
-                  INTEGRASI TRANSAKSI
+                  INTEGRASI TABEL TRANSACTIONS
                 </span>
                 <h3 className="text-sm font-black text-[#181b2b]">
-                  Pemasukan / Pengeluaran Owner
+                  Pemasukan / Pengeluaran Manual
                 </h3>
               </div>
               <button
@@ -630,7 +1118,7 @@ export default function OwnerDashboardPage() {
                         : 'bg-[#F8F9FB] text-gray-600 border-gray-200'
                     }`}
                   >
-                    {tipe === 'Masuk' ? 'Uang Masuk (Pemasukan)' : 'Uang Keluar (Pengeluaran)'}
+                    {tipe === 'Masuk' ? 'Masuk (Pemasukan)' : 'Keluar (Pengeluaran)'}
                   </button>
                 ))}
               </div>
@@ -646,9 +1134,9 @@ export default function OwnerDashboardPage() {
                     className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
                   >
                     <option value="Operasional">Operasional</option>
-                    <option value="Belanja Bahan / HPP">Belanja Bahan / HPP</option>
+                    <option value="Belanja Bahan / Modal">Belanja Bahan / Modal</option>
+                    <option value="Penyesuaian Kas">Penyesuaian Kas</option>
                     <option value="Modal Tambahan">Modal Tambahan</option>
-                    <option value="Perawatan / Perbaikan">Perawatan / Perbaikan</option>
                     <option value="Lain-lain">Lain-lain</option>
                   </select>
                 </div>
@@ -665,7 +1153,7 @@ export default function OwnerDashboardPage() {
                     className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
                   >
                     <option value="Tunai">Tunai</option>
-                    <option value="Bank">Bank / Transfer</option>
+                    <option value="Bank">Bank</option>
                     <option value="QRIS">QRIS</option>
                     <option value="E-Wallet">E-Wallet</option>
                   </select>
@@ -682,7 +1170,7 @@ export default function OwnerDashboardPage() {
                     min="1"
                     value={cfForm.amount}
                     onChange={(e) => setCfForm((prev) => ({ ...prev, amount: e.target.value }))}
-                    placeholder="Contoh: 150000"
+                    placeholder="Contoh: 100000"
                     className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
                     required
                   />
@@ -690,7 +1178,7 @@ export default function OwnerDashboardPage() {
 
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Tanggal Transaksi
+                    Tanggal
                   </label>
                   <input
                     type="date"
@@ -701,31 +1189,29 @@ export default function OwnerDashboardPage() {
                 </div>
               </div>
 
-              {cfForm.type === 'Keluar' && (
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Nilai Modal / HPP (Opsional, default mengikuti nominal keluar)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={cfForm.hppAmount}
-                    onChange={(e) => setCfForm((prev) => ({ ...prev, hppAmount: e.target.value }))}
-                    placeholder="Kosongkan jika sama dengan nominal keluar"
-                    className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                  HPP / Modal (Opsional)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={cfForm.hppAmount}
+                  onChange={(e) => setCfForm((prev) => ({ ...prev, hppAmount: e.target.value }))}
+                  placeholder="Opsional (default mengikuti nominal bila Keluar)"
+                  className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
+                />
+              </div>
 
               <div>
                 <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                  Keterangan / Catatan Penyesuaian
+                  Catatan
                 </label>
                 <input
                   type="text"
                   value={cfForm.notes}
                   onChange={(e) => setCfForm((prev) => ({ ...prev, notes: e.target.value }))}
-                  placeholder="Contoh: Penyesuaian kas / pembelian kemasan"
+                  placeholder="Keterangan penyesuaian / transaksi"
                   className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-semibold text-[#181b2b] outline-none"
                 />
               </div>
@@ -743,64 +1229,10 @@ export default function OwnerDashboardPage() {
                   disabled={savingCf}
                   className="flex-1 py-2.5 rounded-xl bg-[#01A684] hover:bg-[#019274] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
                 >
-                  {savingCf ? 'Menyimpan...' : 'Simpan & Sinkronkan'}
+                  {savingCf ? 'Menyimpan...' : 'Simpan Transaksi'}
                 </button>
               </div>
             </form>
-
-            {/* Riwayat Terintegrasi Terbaru */}
-            <div className="pt-3 border-t border-gray-100 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase text-gray-500">
-                  Riwayat Transaksi Terintegrasi Terbaru
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveToolModal(null);
-                    navigate('/owner/laporan');
-                  }}
-                  className="text-[11px] font-bold text-[#01A684] bg-transparent border-0 cursor-pointer hover:underline"
-                >
-                  Lihat Laporan &gt;
-                </button>
-              </div>
-
-              {recentCashflow.length === 0 ? (
-                <p className="text-xs text-gray-400 py-2">Belum ada transaksi tercatat.</p>
-              ) : (
-                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                  {recentCashflow.map((row, idx) => {
-                    const isOut = ['keluar', 'pengeluaran', 'expense'].includes(
-                      String(row?.type || 'Masuk').toLowerCase()
-                    );
-                    const amt = Number(row?.total_amount ?? row?.total_pay ?? 0) || 0;
-                    return (
-                      <div
-                        key={row?.id || idx}
-                        className="p-2.5 rounded-xl bg-[#F8F9FB] border border-gray-100 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <strong className="text-[#181b2b] block truncate">
-                            {row?.notes || (isOut ? 'Pengeluaran' : 'Pemasukan')}
-                          </strong>
-                          <span className="text-[10px] text-gray-500">
-                            {row?.payment_method || 'Tunai'} • {row?.cashier_name || ownerName}
-                          </span>
-                        </div>
-                        <strong
-                          className={`font-black tabular-nums shrink-0 ${
-                            isOut ? 'text-rose-600' : 'text-[#01A684]'
-                          }`}
-                        >
-                          {isOut ? '-' : '+'} Rp {formatRupiah(amt)}
-                        </strong>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </div>
         </div>
       )}
@@ -815,7 +1247,7 @@ export default function OwnerDashboardPage() {
                 <div>
                   <h3 className="text-sm font-black text-[#181b2b]">Informasi Cabang</h3>
                   <span className="text-[10px] font-bold text-amber-600">
-                    Status: Masih Tahap Pengembangan
+                    Tahap Pengembangan
                   </span>
                 </div>
               </div>
@@ -831,9 +1263,8 @@ export default function OwnerDashboardPage() {
             <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 flex items-start gap-2.5">
               <Clock size={16} className="shrink-0 mt-0.5 text-amber-600" />
               <p className="leading-relaxed">
-                Fitur pembukaan &amp; sinkronisasi multi-cabang saat ini masih dalam{' '}
-                <strong>tahap pengembangan</strong>. Owner sudah dapat menyiapkan draf cabang baru di
-                bawah ini.
+                Fitur pembukaan &amp; pengelolaan cabang saat ini masih dalam{' '}
+                <strong>Tahap Pengembangan</strong>.
               </p>
             </div>
 
@@ -843,15 +1274,18 @@ export default function OwnerDashboardPage() {
               </div>
             )}
 
-            <form onSubmit={handleAddBranch} className="space-y-2.5 bg-[#F8F9FB] p-3.5 rounded-2xl border border-gray-100">
+            <form
+              onSubmit={handleAddBranch}
+              className="space-y-2.5 bg-[#F8F9FB] p-3.5 rounded-2xl border border-gray-100"
+            >
               <strong className="text-xs font-extrabold text-[#181b2b] block">
-                Buka Draf Cabang Baru
+                Buka Cabang Baru
               </strong>
               <input
                 type="text"
                 value={newBranch.name}
                 onChange={(e) => setNewBranch((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder="Nama Cabang (contoh: Cabang Depok)"
+                placeholder="Nama cabang baru"
                 className="w-full bg-white border border-gray-200 rounded-xl p-2.5 font-semibold text-[#181b2b] outline-none"
                 required
               />
@@ -859,21 +1293,22 @@ export default function OwnerDashboardPage() {
                 type="text"
                 value={newBranch.address}
                 onChange={(e) => setNewBranch((prev) => ({ ...prev, address: e.target.value }))}
-                placeholder="Alamat lengkap cabang"
+                placeholder="Alamat cabang"
                 className="w-full bg-white border border-gray-200 rounded-xl p-2.5 font-semibold text-[#181b2b] outline-none"
               />
               <input
                 type="text"
                 value={newBranch.manager}
                 onChange={(e) => setNewBranch((prev) => ({ ...prev, manager: e.target.value }))}
-                placeholder="Penanggung jawab / PIC cabang (opsional)"
+                placeholder="Penanggung jawab cabang (opsional)"
                 className="w-full bg-white border border-gray-200 rounded-xl p-2.5 font-semibold text-[#181b2b] outline-none"
               />
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer"
+                disabled={savingBranch}
+                className="w-full py-2.5 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
               >
-                + Tambah Draf Cabang
+                {savingBranch ? 'Menyimpan...' : '+ Simpan Cabang'}
               </button>
             </form>
 
@@ -896,7 +1331,7 @@ export default function OwnerDashboardPage() {
                     )}
                   </div>
                   <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
-                    {b.status}
+                    Tahap Pengembangan
                   </span>
                 </div>
               ))}
@@ -905,7 +1340,7 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 3: DOMPET DIGITAL (DANA, GOPAY, QRIS - PROSES PENGEMBANGAN) */}
+      {/* MODAL 3: DOMPET DIGITAL (DANA, GOPAY, QRIS - DALAM PROSES PENGEMBANGAN) */}
       {activeToolModal === 'ewallet' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
@@ -913,9 +1348,9 @@ export default function OwnerDashboardPage() {
               <div className="flex items-center gap-2">
                 <Smartphone size={18} className="text-[#01A684]" />
                 <div>
-                  <h3 className="text-sm font-black text-[#181b2b]">Integrasi Dompet Digital</h3>
+                  <h3 className="text-sm font-black text-[#181b2b]">Dompet Digital</h3>
                   <span className="text-[10px] font-bold text-amber-600">
-                    Status: Masih Dalam Proses Pengembangan
+                    Dalam Proses Pengembangan
                   </span>
                 </div>
               </div>
@@ -929,10 +1364,9 @@ export default function OwnerDashboardPage() {
             </div>
 
             <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 leading-relaxed">
-              Owner dapat menyiapkan izin konektivitas untuk <strong>DANA</strong>,{' '}
-              <strong>GoPay</strong>, dan <strong>QRIS</strong> agar transaksi kasir QRIS maupun
-              tagihan keluar terhubung ke dompet digital. Saat ini konektivitas otomatis masih{' '}
-              <strong>dalam proses pengembangan</strong>.
+              Atur izin konektivitas untuk <strong>DANA</strong>, <strong>GoPay</strong>, dan{' '}
+              <strong>QRIS</strong> agar transaksi kasir QRIS maupun tagihan keluar terhubung ke
+              dompet digital. Fitur ini masih <strong>Dalam Proses Pengembangan</strong>.
             </div>
 
             {ewalletNotice && (
@@ -947,7 +1381,7 @@ export default function OwnerDashboardPage() {
                   key={ew.id}
                   className="p-3.5 rounded-2xl bg-[#F8F9FB] border border-gray-200/80 space-y-2.5"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
                       <strong className="text-xs font-black text-[#181b2b]">{ew.name}</strong>
                       <span className="text-[10px] text-amber-600 font-bold block">
@@ -964,7 +1398,7 @@ export default function OwnerDashboardPage() {
                           : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
                       }`}
                     >
-                      {ew.connected ? 'Izin Aktif (Draf)' : 'Berikan Izin Konektivitas'}
+                      {ew.connected ? 'Izin Konektivitas Aktif' : 'Beri Izin Konektivitas'}
                     </button>
                   </div>
 
@@ -972,7 +1406,7 @@ export default function OwnerDashboardPage() {
                     type="text"
                     value={ew.accountId}
                     onChange={(e) => handleEwalletAccountChange(ew.id, e.target.value)}
-                    placeholder={`ID Akun / No. HP / Merchant ${ew.name} (opsional)`}
+                    placeholder={`ID / No. Akun / Merchant ${ew.name} (opsional)`}
                     className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#181b2b] outline-none"
                   />
 
@@ -983,7 +1417,7 @@ export default function OwnerDashboardPage() {
                         checked={ew.autoQris}
                         onChange={() => handleToggleEwallet(ew.id, 'autoQris')}
                       />
-                      <span>Terima pembayaran kasir QRIS</span>
+                      <span>Kasir QRIS masuk ke dompet digital</span>
                     </label>
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
@@ -991,7 +1425,7 @@ export default function OwnerDashboardPage() {
                         checked={ew.autoSettlement}
                         onChange={() => handleToggleEwallet(ew.id, 'autoSettlement')}
                       />
-                      <span>Sinkron tagihan keluar</span>
+                      <span>Tagihan keluar terhubung</span>
                     </label>
                   </div>
                 </div>
@@ -1001,14 +1435,14 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 4: TENTANG APLIKASI */}
+      {/* MODAL 4: TENTANG */}
       {activeToolModal === 'about' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <Info size={18} className="text-[#01A684]" />
-                <h3 className="text-sm font-black text-[#181b2b]">Tentang Aplikasi</h3>
+                <h3 className="text-sm font-black text-[#181b2b]">Tentang Titik Jual POS</h3>
               </div>
               <button
                 type="button"
@@ -1025,9 +1459,9 @@ export default function OwnerDashboardPage() {
                   <CheckCircle2 size={14} className="text-[#01A684]" /> Tujuan Aplikasi
                 </strong>
                 <p>
-                  <strong>Titik Jual POS</strong> dirancang untuk membantu pelaku usaha &amp; UMKM
-                  mengelola transaksi kasir, stok bahan baku &amp; produk, perhitungan HPP/modal,
-                  komisi staf per role, serta laporan keuangan secara terstruktur.
+                  <strong>Titik Jual POS</strong> dibuat untuk membantu pengelolaan operasional
+                  usaha—mencakup transaksi penjualan/pengeluaran, stok produk &amp; bahan baku,
+                  estimasi pengeluaran &amp; komisi staf, hingga pemantauan laporan keuangan.
                 </p>
               </div>
 
@@ -1037,16 +1471,16 @@ export default function OwnerDashboardPage() {
                 </strong>
                 <ul className="list-disc pl-4 space-y-1 text-[11px] text-gray-600">
                   <li>
-                    Akurasi laporan keuangan, HPP, dan pajak mengikuti pencatatan transaksi serta
-                    pengaturan stok yang diinput oleh Owner, Admin, dan Kasir.
+                    Data keuangan dan stok mengikuti input transaksi serta pengaturan pada masing-masing
+                    role pengguna.
                   </li>
                   <li>
-                    Fitur tertentu seperti multi-cabang dan integrasi langsung dompet digital masih
-                    dalam tahap pengembangan dan dapat diperbarui secara berkala.
+                    Fitur dalam tahap/proses pengembangan dapat mengalami penyesuaian alur maupun
+                    tampilan pada pembaruan berikutnya.
                   </li>
                   <li>
-                    Pengguna bertanggung jawab menjaga kerahasiaan akun login serta hak akses tiap
-                    role.
+                    Pengguna menjaga keamanan kredensial akun serta ketepatan pencatatan operasional
+                    outlet.
                   </li>
                 </ul>
               </div>
@@ -1056,10 +1490,10 @@ export default function OwnerDashboardPage() {
                   <Mail size={14} className="text-[#01A684]" /> Informasi Developer &amp; Kontak
                 </strong>
                 <p className="text-[11px] text-gray-600">
-                  Pengembang: <strong>Tim Pengembang Titik Jual POS</strong>
+                  Developer: <strong>Tim Pengembang Titik Jual POS</strong>
                   <br />
-                  Dukungan &amp; Bantuan: Silakan hubungi kanal resmi pengelola sistem atau periksa
-                  menu Pengaturan Toko untuk konfigurasi outlet.
+                  Kontak &amp; Dukungan: Hubungi administrator/pengembang aplikasi melalui kanal
+                  resmi dukungan outlet.
                 </p>
               </div>
             </div>
