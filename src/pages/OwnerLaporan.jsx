@@ -18,6 +18,7 @@ import {
   Boxes,
   Activity,
   Package,
+  BarChart3,
 } from 'lucide-react';
 import OwnerBottomNav from './OwnerBottomNav';
 import { supabase } from '../supabaseClient';
@@ -49,12 +50,15 @@ export default function OwnerLaporan() {
   const navigate = useNavigate();
 
   const [activeFilter, setActiveFilter] = useState('Bulan Ini');
+  const [chartGranularity, setChartGranularity] = useState('Harian'); // 'Harian' | 'Bulanan' | 'Tahunan'
   const [isCustomDateOpen, setIsCustomDateOpen] = useState(false);
   const [isDownloadOpen, setIsDownloadOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadFormat, setDownloadFormat] = useState('pdf');
 
   const [loading, setLoading] = useState(true);
+  const [chartSeries, setChartSeries] = useState([]);
+
   const [reportData, setReportData] = useState({
     omzet: '0',
     hpp: '0',
@@ -71,6 +75,13 @@ export default function OwnerLaporan() {
 
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  const handleSelectFilter = (tab) => {
+    setActiveFilter(tab);
+    if (tab === 'Hari Ini') setChartGranularity('Harian');
+    else if (tab === 'Bulan Ini') setChartGranularity('Harian');
+    else if (tab === 'Tahun Ini') setChartGranularity('Bulanan');
+  };
 
   const getActiveOwnerId = async () => {
     const localId = localStorage.getItem('owner_id');
@@ -115,13 +126,21 @@ export default function OwnerLaporan() {
             .order('created_at', { ascending: false });
 
           if (activeFilter === 'Hari Ini') {
-            query = query.gte('created_at', new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString());
+            query = query.gte(
+              'created_at',
+              new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
+            );
           } else if (activeFilter === 'Bulan Ini') {
-            query = query.gte('created_at', new Date(now.getFullYear(), now.getMonth(), 1).toISOString());
+            query = query.gte(
+              'created_at',
+              new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+            );
           } else if (activeFilter === 'Tahun Ini') {
             query = query.gte('created_at', new Date(now.getFullYear(), 0, 1).toISOString());
           } else if (activeFilter === 'Kustom' && startDate && endDate) {
-            query = query.gte('created_at', `${startDate}T00:00:00`).lte('created_at', `${endDate}T23:59:59`);
+            query = query
+              .gte('created_at', `${startDate}T00:00:00`)
+              .lte('created_at', `${endDate}T23:59:59`);
           }
 
           const { data, error } = await query;
@@ -140,9 +159,15 @@ export default function OwnerLaporan() {
               new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString()
             );
           } else if (activeFilter === 'Bulan Ini') {
-            fallbackQuery = fallbackQuery.gte('created_at', new Date(now.getFullYear(), now.getMonth(), 1).toISOString());
+            fallbackQuery = fallbackQuery.gte(
+              'created_at',
+              new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+            );
           } else if (activeFilter === 'Tahun Ini') {
-            fallbackQuery = fallbackQuery.gte('created_at', new Date(now.getFullYear(), 0, 1).toISOString());
+            fallbackQuery = fallbackQuery.gte(
+              'created_at',
+              new Date(now.getFullYear(), 0, 1).toISOString()
+            );
           } else if (activeFilter === 'Kustom' && startDate && endDate) {
             fallbackQuery = fallbackQuery
               .gte('created_at', `${startDate}T00:00:00`)
@@ -175,16 +200,14 @@ export default function OwnerLaporan() {
 
         (prodData || []).forEach((p) => {
           let unitHpp = Number(p.hpp ?? p.modal ?? 0) || 0;
-          if (unitHpp <= 0) {
-            const recipe = parseJsonSafe(p.resep, []);
-            if (Array.isArray(recipe) && recipe.length > 0) {
-              unitHpp = recipe.reduce((sum, r) => {
-                const ing = ingMap.get(String(r?.bahanId || ''));
-                if (!ing) return sum;
-                const qtyInWarehouseUnit = convertRecipeToWarehouseUnit(r?.qty, r?.satuan, ing.unit);
-                return sum + qtyInWarehouseUnit * ing.unitCost;
-              }, 0);
-            }
+          const recipe = parseJsonSafe(p.resep, []);
+          if (unitHpp <= 0 && Array.isArray(recipe) && recipe.length > 0) {
+            unitHpp = recipe.reduce((sum, r) => {
+              const ing = ingMap.get(String(r?.bahanId || ''));
+              if (!ing) return sum;
+              const qtyInWarehouseUnit = convertRecipeToWarehouseUnit(r?.qty, r?.satuan, ing.unit);
+              return sum + qtyInWarehouseUnit * ing.unitCost;
+            }, 0);
           }
           const roundedHpp = Math.round(unitHpp);
           if (p?.id) productHppById.set(String(p.id), roundedHpp);
@@ -193,43 +216,51 @@ export default function OwnerLaporan() {
         });
 
         let totalOmzet = 0;
-        let totalHpp = 0;
+        let totalHppKeluar = 0;
         let totalBank = 0;
         let totalCash = 0;
         const staffTransactions = [];
 
+        const bucketMap = new Map();
+        const getBucketKey = (dateObj) => {
+          if (chartGranularity === 'Tahunan') {
+            return String(dateObj.getFullYear());
+          }
+          if (chartGranularity === 'Bulanan') {
+            const bulanShort = [
+              'Jan',
+              'Feb',
+              'Mar',
+              'Apr',
+              'Mei',
+              'Jun',
+              'Jul',
+              'Agt',
+              'Sep',
+              'Okt',
+              'Nov',
+              'Des',
+            ];
+            return `${bulanShort[dateObj.getMonth()]} ${String(dateObj.getFullYear()).slice(-2)}`;
+          }
+          const tgl = String(dateObj.getDate()).padStart(2, '0');
+          const bln = String(dateObj.getMonth() + 1).padStart(2, '0');
+          return `${tgl}/${bln}`;
+        };
+
         txData.forEach((tx) => {
-          const amount = Number(tx.total_pay ?? tx.total_amount ?? 0);
-          const type = tx.type || 'Masuk';
+          const amount = Number(tx.total_pay ?? tx.total_amount ?? 0) || 0;
+          const rawType = String(tx.type || 'Masuk').toLowerCase();
+          const isKeluar =
+            rawType === 'keluar' || rawType === 'pengeluaran' || rawType === 'expense';
 
-          if (type === 'Masuk') {
+          const txDateObj = tx?.created_at ? new Date(tx.created_at) : now;
+          const bKey = getBucketKey(Number.isNaN(txDateObj.getTime()) ? now : txDateObj);
+          const bucket = bucketMap.get(bKey) || { label: bKey, masuk: 0, keluar: 0 };
+
+          if (!isKeluar) {
             totalOmzet += amount;
-
-            if (Array.isArray(tx.transaction_items) && tx.transaction_items.length > 0) {
-              tx.transaction_items.forEach((item) => {
-                const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
-                const itemHppRaw = Number(item.hpp ?? item.modal ?? 0) || 0;
-                const itemNameKey = String(item.product_name || item.name || '').trim().toLowerCase();
-                const fallbackHpp =
-                  productHppById.get(String(item.product_id || '')) ??
-                  productHppByName.get(itemNameKey) ??
-                  0;
-                const effectiveHpp = itemHppRaw > 0 ? itemHppRaw : fallbackHpp;
-                totalHpp += effectiveHpp * qty;
-              });
-            } else if (tx.notes) {
-              // Fallback jika items tercatat di notes dengan format "2x Nama Produk"
-              const parts = String(tx.notes).split(',');
-              parts.forEach((part) => {
-                const match = part.trim().match(/^(\d+)x\s+(.+)$/i);
-                if (match) {
-                  const qty = Number(match[1]) || 1;
-                  const cleanName = match[2].trim().toLowerCase();
-                  const matchedHpp = productHppByName.get(cleanName) || 0;
-                  totalHpp += matchedHpp * qty;
-                }
-              });
-            }
+            bucket.masuk += amount;
 
             const method = (tx.payment_method || '').toLowerCase();
             if (method.includes('cash') || method.includes('tunai') || !tx.payment_method) {
@@ -244,55 +275,122 @@ export default function OwnerLaporan() {
               amount: `+ Rp ${amount.toLocaleString('id-ID')}`,
               isLoss: false,
             });
-          } else if (type === 'Keluar') {
+          } else {
+            let itemHppSum = 0;
+            if (Array.isArray(tx.transaction_items) && tx.transaction_items.length > 0) {
+              tx.transaction_items.forEach((item) => {
+                const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
+                const itemHppRaw = Number(item.hpp ?? item.modal ?? 0) || 0;
+                const itemNameKey = String(item.product_name || item.name || '')
+                  .trim()
+                  .toLowerCase();
+                const fallbackHpp =
+                  productHppById.get(String(item.product_id || '')) ??
+                  productHppByName.get(itemNameKey) ??
+                  0;
+                const effectiveHpp = itemHppRaw > 0 ? itemHppRaw : fallbackHpp;
+                itemHppSum += effectiveHpp * qty;
+              });
+            }
+
+            const explicitTxHpp = Number(tx?.hpp ?? tx?.total_hpp ?? tx?.modal ?? 0) || 0;
+            const hppDariTransaksiKeluar =
+              itemHppSum > 0 ? itemHppSum : explicitTxHpp > 0 ? explicitTxHpp : amount;
+
+            totalHppKeluar += hppDariTransaksiKeluar;
+            bucket.keluar += hppDariTransaksiKeluar;
+
             staffTransactions.push({
-              title: 'Pengeluaran Kasir',
-              desc: tx.notes || tx.description || 'Pengeluaran Operasional',
+              title: `Transaksi Keluar (${tx.cashier_name || tx.actor_name || 'Kasir'})`,
+              desc: `${tx.notes || tx.description || 'Pengeluaran / HPP Keluar'} • HPP: Rp ${hppDariTransaksiKeluar.toLocaleString(
+                'id-ID'
+              )}`,
               amount: `- Rp ${amount.toLocaleString('id-ID')}`,
               isLoss: true,
             });
           }
+
+          bucketMap.set(bKey, bucket);
         });
 
-        const labaBersih = totalOmzet - totalHpp;
+        const labaBersih = totalOmzet - totalHppKeluar;
         const marginPct = totalOmzet > 0 ? Math.round((labaBersih / totalOmzet) * 100) : 0;
 
-        let asetProduk = 0;
+        // Aset Produk Jadi: total nilai jika semua produk jadi yang tersedia terjual (stok * harga jual)
+        // untuk produk yang tidak memiliki resep bahan baku.
+        // Produk yang memiliki resep bahan baku dihitung ke aset bahan baku.
+        let asetProdukJadi = 0;
+        let asetProdukResep = 0;
+
         (prodData || []).forEach((p) => {
-          if ((p.tipe_stok || 'manual') === 'manual') {
-            const stok = Number(p.stok_manual ?? p.stok ?? p.stock ?? 0);
-            const hpp = Number(p.hpp || 0);
-            asetProduk += stok * hpp;
+          const stok = Number(p.stok_manual ?? p.stok ?? p.stock ?? 0) || 0;
+          const hargaJual = Number(p.harga ?? p.price ?? p.harga_jual ?? 0) || 0;
+          const recipe = parseJsonSafe(p.resep, []);
+          const hasRecipe =
+            String(p?.tipe_stok || '').toLowerCase() === 'resep' ||
+            (Array.isArray(recipe) && recipe.length > 0);
+
+          if (hasRecipe) {
+            const unitHpp =
+              Number(p.hpp ?? p.modal ?? 0) ||
+              (Array.isArray(recipe)
+                ? recipe.reduce((sum, r) => {
+                    const ing = ingMap.get(String(r?.bahanId || ''));
+                    if (!ing) return sum;
+                    const qtyInWarehouseUnit = convertRecipeToWarehouseUnit(
+                      r?.qty,
+                      r?.satuan,
+                      ing.unit
+                    );
+                    return sum + qtyInWarehouseUnit * ing.unitCost;
+                  }, 0)
+                : 0);
+            asetProdukResep += stok * Math.round(unitHpp);
+          } else {
+            asetProdukJadi += stok * hargaJual;
           }
         });
 
-        let asetBahan = 0;
+        let asetBahanMurni = 0;
         (bahanData || []).forEach((b) => {
-          asetBahan += Number(b.harga_beli || 0);
+          const stokBahan = Number(b.stok ?? b.stock ?? 0) || 0;
+          const hargaBeliTotal = Number(b.harga_beli ?? 0) || 0;
+          const hargaPerSatuan =
+            Number(b.harga_per_satuan ?? b.harga_satuan ?? b.cost_per_unit ?? 0) || 0;
+
+          if (hargaBeliTotal > 0) {
+            asetBahanMurni += hargaBeliTotal;
+          } else if (stokBahan > 0 && hargaPerSatuan > 0) {
+            asetBahanMurni += stokBahan * hargaPerSatuan;
+          }
         });
 
-        const totalAset = asetProduk + asetBahan;
+        const asetBahan = asetBahanMurni + asetProdukResep;
+        const totalAset = asetProdukJadi + asetBahan;
+
+        const orderedSeries = Array.from(bucketMap.values()).reverse().slice(-10);
+        setChartSeries(orderedSeries);
 
         setReportData({
           omzet: totalOmzet.toLocaleString('id-ID'),
-          hpp: totalHpp.toLocaleString('id-ID'),
+          hpp: totalHppKeluar.toLocaleString('id-ID'),
           labaBersih: labaBersih.toLocaleString('id-ID'),
           marginPct,
           bank: totalBank.toLocaleString('id-ID'),
           cash: totalCash.toLocaleString('id-ID'),
-          asetProduk: asetProduk.toLocaleString('id-ID'),
+          asetProduk: asetProdukJadi.toLocaleString('id-ID'),
           asetBahan: asetBahan.toLocaleString('id-ID'),
           totalAset: totalAset.toLocaleString('id-ID'),
           ownerTx: [
             {
               title: 'Laba Kotor / Bersih',
-              desc: 'Omzet dikurangi HPP tercatat',
+              desc: 'Omzet dikurangi total HPP transaksi keluar',
               amount: `+ Rp ${labaBersih.toLocaleString('id-ID')}`,
             },
             {
-              title: 'Total Modal Produk Terjual',
-              desc: 'Akumulasi HPP Item',
-              amount: `- Rp ${totalHpp.toLocaleString('id-ID')}`,
+              title: 'Total Modal HPP (Transaksi Keluar)',
+              desc: 'Akumulasi HPP dari transaksi keluar kasir & sistem',
+              amount: `- Rp ${totalHppKeluar.toLocaleString('id-ID')}`,
               isLoss: true,
             },
           ],
@@ -309,14 +407,21 @@ export default function OwnerLaporan() {
     };
 
     fetchReportsAndAssets();
-  }, [activeFilter, startDate, endDate]);
+  }, [activeFilter, startDate, endDate, chartGranularity]);
+
+  const maxChartValue = Math.max(
+    1,
+    ...chartSeries.map((d) => Math.max(d.masuk || 0, d.keluar || 0))
+  );
 
   const handleDownloadConfirm = () => {
     setIsDownloadOpen(false);
     setIsDownloading(true);
     setTimeout(() => {
       setIsDownloading(false);
-      alert(`Laporan detail (Omzet, HPP, Margin, Aset) berhasil diunduh dalam format ${downloadFormat.toUpperCase()}!`);
+      alert(
+        `Laporan detail (Omzet, HPP, Margin, Aset) berhasil diunduh dalam format ${downloadFormat.toUpperCase()}!`
+      );
     }, 1000);
   };
 
@@ -356,12 +461,13 @@ export default function OwnerLaporan() {
 
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
+          {/* FILTER 3 DI ATAS */}
           <div className="bg-white/60 backdrop-blur-md p-1.5 rounded-2xl border border-white/80 flex shadow-2xs gap-1">
             {['Hari Ini', 'Bulan Ini', 'Tahun Ini'].map((tab) => (
               <button
                 key={tab}
                 type="button"
-                onClick={() => setActiveFilter(tab)}
+                onClick={() => handleSelectFilter(tab)}
                 className={`flex-1 py-2 rounded-xl text-[11px] lg:text-xs transition-all duration-200 cursor-pointer text-center border-0 ${
                   activeFilter === tab
                     ? 'bg-[#181b2b] text-white font-bold shadow-xs scale-[1.01]'
@@ -384,6 +490,7 @@ export default function OwnerLaporan() {
             </button>
           </div>
 
+          {/* KARTU OMZET & HPP TRANSAKSI KELUAR */}
           <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-6 shadow-md relative overflow-hidden flex flex-col gap-4">
             <div className="relative z-10 w-full flex justify-between items-start">
               <div>
@@ -404,16 +511,113 @@ export default function OwnerLaporan() {
 
             <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 relative z-10">
               <div>
-                <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">Total Modal (HPP)</span>
+                <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                  Total Modal HPP (Transaksi Keluar)
+                </span>
                 <span className="text-sm font-bold text-rose-300">- Rp {reportData.hpp}</span>
               </div>
               <div>
-                <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">Laba / Untung Bersih</span>
+                <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                  Laba / Untung Bersih
+                </span>
                 <span className="text-sm font-bold text-emerald-300">+ Rp {reportData.labaBersih}</span>
               </div>
             </div>
           </div>
 
+          {/* KARTU GRAFIK PERKEMBANGAN TRANSAKSI (DI ATAS KARTU NILAI ASET SAAT INI) */}
+          <div className="bg-white/85 backdrop-blur-md rounded-2xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E9EBED] pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center shrink-0">
+                  <BarChart3 size={14} />
+                </div>
+                <div>
+                  <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                    Grafik Perkembangan Transaksi
+                  </h3>
+                  <p className="text-[9px] text-[#86899B]">
+                    Pemasukan vs HPP transaksi keluar ({chartGranularity.toLowerCase()})
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center bg-[#F1F2F6] p-1 rounded-xl gap-1">
+                {['Harian', 'Bulanan', 'Tahunan'].map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setChartGranularity(mode)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border-0 cursor-pointer transition-all ${
+                      chartGranularity === mode
+                        ? 'bg-[#181b2b] text-white shadow-2xs'
+                        : 'bg-transparent text-gray-600 hover:text-[#181b2b]'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 text-[10px] font-bold text-gray-600">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#01A684] inline-block" /> Transaksi Masuk
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-rose-400 inline-block" /> HPP Keluar
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="h-36 flex items-center justify-center text-xs text-gray-400">
+                Memuat grafik...
+              </div>
+            ) : chartSeries.length === 0 ? (
+              <div className="h-36 flex items-center justify-center text-xs text-gray-400">
+                Belum ada data transaksi untuk ditampilkan pada grafik.
+              </div>
+            ) : (
+              <div className="h-40 pt-3 flex items-end justify-between gap-2 overflow-x-auto px-1">
+                {chartSeries.map((pt, idx) => {
+                  const masukPct = Math.max(
+                    4,
+                    Math.round(((pt.masuk || 0) / maxChartValue) * 100)
+                  );
+                  const keluarPct = Math.max(
+                    pt.keluar > 0 ? 4 : 0,
+                    Math.round(((pt.keluar || 0) / maxChartValue) * 100)
+                  );
+
+                  return (
+                    <div
+                      key={idx}
+                      className="flex-1 min-w-[38px] flex flex-col items-center gap-1.5 h-full justify-end"
+                      title={`${pt.label} • Masuk: Rp ${Number(pt.masuk || 0).toLocaleString(
+                        'id-ID'
+                      )} • HPP Keluar: Rp ${Number(pt.keluar || 0).toLocaleString('id-ID')}`}
+                    >
+                      <div className="w-full h-24 flex items-end justify-center gap-1">
+                        <div
+                          style={{ height: `${masukPct}%` }}
+                          className="w-2.5 sm:w-3 rounded-t-md bg-[#01A684] transition-all duration-300"
+                        />
+                        <div
+                          style={{ height: `${keluarPct}%` }}
+                          className="w-2.5 sm:w-3 rounded-t-md bg-rose-400 transition-all duration-300"
+                        />
+                      </div>
+                      <span className="text-[9px] font-bold text-gray-500 truncate w-full text-center">
+                        {pt.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* KARTU TOTAL NILAI ASET SAAT INI */}
           <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-4">
             <div className="flex items-center gap-2 border-b border-[#E9EBED] pb-3">
               <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
@@ -423,15 +627,19 @@ export default function OwnerLaporan() {
                 <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">
                   Total Nilai Aset Saat Ini
                 </h3>
-                <p className="text-[9px] text-[#86899B]">Valuasi modal tertahan di produk &amp; gudang bahan</p>
+                <p className="text-[9px] text-[#86899B]">
+                  Potensi jual produk jadi (non-resep) &amp; nilai bahan baku / resep
+                </p>
               </div>
             </div>
 
             <div className="flex items-end justify-between">
               <div className="flex flex-col">
-                <span className="text-2xl font-black text-[#181b2b] tabular-nums">Rp {reportData.totalAset}</span>
+                <span className="text-2xl font-black text-[#181b2b] tabular-nums">
+                  Rp {reportData.totalAset}
+                </span>
                 <span className="text-[9px] font-bold text-indigo-500 flex items-center gap-1 mt-0.5">
-                  <Activity size={10} /> Akumulasi HPP &amp; Harga Beli Bahan
+                  <Activity size={10} /> Estimasi Nilai Produk Jadi Terjual + Bahan Baku
                 </span>
               </div>
             </div>
@@ -439,13 +647,13 @@ export default function OwnerLaporan() {
             <div className="grid grid-cols-2 gap-2 mt-1">
               <div className="bg-[#F1F2F6] p-2.5 rounded-xl border border-[#E9EBED]">
                 <span className="text-[9px] font-bold text-[#86899B] block mb-0.5 flex items-center gap-1">
-                  <Package size={10} /> Aset Produk Jadi
+                  <Package size={10} /> Aset Produk Jadi (Harga Jual)
                 </span>
                 <span className="text-xs font-bold text-[#181b2b]">Rp {reportData.asetProduk}</span>
               </div>
               <div className="bg-[#F1F2F6] p-2.5 rounded-xl border border-[#E9EBED]">
                 <span className="text-[9px] font-bold text-[#86899B] block mb-0.5 flex items-center gap-1">
-                  <Boxes size={10} /> Aset Bahan Baku
+                  <Boxes size={10} /> Aset Bahan Baku &amp; Resep
                 </span>
                 <span className="text-xs font-bold text-[#181b2b]">Rp {reportData.asetBahan}</span>
               </div>
@@ -460,7 +668,9 @@ export default function OwnerLaporan() {
                 <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
                   <Building2 size={12} />
                 </div>
-                <p className="text-[9px] lg:text-[10px] font-extrabold text-[#86899B] uppercase tracking-wider">Uang di Bank</p>
+                <p className="text-[9px] lg:text-[10px] font-extrabold text-[#86899B] uppercase tracking-wider">
+                  Uang di Bank
+                </p>
               </div>
               <p className="text-xs lg:text-sm font-black text-[#181b2b] tabular-nums">
                 {loading ? '...' : `Rp ${reportData.bank}`}
@@ -472,7 +682,9 @@ export default function OwnerLaporan() {
                 <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
                   <CreditCard size={12} />
                 </div>
-                <p className="text-[9px] lg:text-[10px] font-extrabold text-[#86899B] uppercase tracking-wider">Uang Tunai</p>
+                <p className="text-[9px] lg:text-[10px] font-extrabold text-[#86899B] uppercase tracking-wider">
+                  Uang Tunai
+                </p>
               </div>
               <p className="text-xs lg:text-sm font-black text-[#181b2b] tabular-nums">
                 {loading ? '...' : `Rp ${reportData.cash}`}
@@ -494,14 +706,21 @@ export default function OwnerLaporan() {
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-7 h-7 rounded-xl bg-white flex items-center justify-center text-[#01a684] shadow-2xs shrink-0">
-                      <TrendingUp size={14} className={tx.isLoss ? 'text-rose-500' : 'text-[#01a684]'} />
+                      <TrendingUp
+                        size={14}
+                        className={tx.isLoss ? 'text-rose-500' : 'text-[#01a684]'}
+                      />
                     </div>
                     <div className="min-w-0">
                       <p className="font-bold text-[#181b2b] truncate">{tx.title}</p>
                       <p className="text-[9px] text-[#86899B] truncate">{tx.desc}</p>
                     </div>
                   </div>
-                  <p className={`font-black tabular-nums shrink-0 ml-2 ${tx.isLoss ? 'text-red-600' : 'text-[#01a684]'}`}>
+                  <p
+                    className={`font-black tabular-nums shrink-0 ml-2 ${
+                      tx.isLoss ? 'text-red-600' : 'text-[#01a684]'
+                    }`}
+                  >
                     {tx.amount}
                   </p>
                 </div>
@@ -537,7 +756,11 @@ export default function OwnerLaporan() {
                       <p className="text-[9px] text-[#86899B] truncate">{tx.desc}</p>
                     </div>
                   </div>
-                  <p className={`font-black tabular-nums shrink-0 ml-2 ${tx.isLoss ? 'text-red-600' : 'text-[#01a684]'}`}>
+                  <p
+                    className={`font-black tabular-nums shrink-0 ml-2 ${
+                      tx.isLoss ? 'text-red-600' : 'text-[#01a684]'
+                    }`}
+                  >
                     {tx.amount}
                   </p>
                 </div>
@@ -551,7 +774,9 @@ export default function OwnerLaporan() {
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-xs w-full shadow-2xl flex flex-col gap-3 text-xs border border-[#E9EBED]">
             <div className="flex justify-between items-center">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">Pilih Rentang Tanggal</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                Pilih Rentang Tanggal
+              </h3>
               <button
                 type="button"
                 onClick={() => setIsCustomDateOpen(false)}
@@ -562,7 +787,9 @@ export default function OwnerLaporan() {
             </div>
             <form onSubmit={handleApplyCustomDate} className="flex flex-col gap-3">
               <div>
-                <label className="block text-[10px] font-bold text-[#86899B] uppercase mb-1">Tanggal Mulai</label>
+                <label className="block text-[10px] font-bold text-[#86899B] uppercase mb-1">
+                  Tanggal Mulai
+                </label>
                 <input
                   type="date"
                   value={startDate}
@@ -572,7 +799,9 @@ export default function OwnerLaporan() {
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-[#86899B] uppercase mb-1">Tanggal Selesai</label>
+                <label className="block text-[10px] font-bold text-[#86899B] uppercase mb-1">
+                  Tanggal Selesai
+                </label>
                 <input
                   type="date"
                   value={endDate}
@@ -605,7 +834,9 @@ export default function OwnerLaporan() {
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-xs w-full shadow-2xl flex flex-col gap-4 border border-[#E9EBED] text-xs">
             <div className="flex justify-between items-center">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">Unduh Laporan</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                Unduh Laporan
+              </h3>
               <button
                 type="button"
                 onClick={() => setIsDownloadOpen(false)}
@@ -630,7 +861,9 @@ export default function OwnerLaporan() {
                 type="button"
                 onClick={() => setDownloadFormat('excel')}
                 className={`p-3 border rounded-2xl flex flex-col items-center gap-1.5 cursor-pointer ${
-                  downloadFormat === 'excel' ? 'border-[#01a684] bg-emerald-50/50' : 'border-[#E9EBED]'
+                  downloadFormat === 'excel'
+                    ? 'border-[#01a684] bg-emerald-50/50'
+                    : 'border-[#E9EBED]'
                 }`}
               >
                 <FileSpreadsheet size={20} className="text-emerald-600" />
@@ -661,7 +894,9 @@ export default function OwnerLaporan() {
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 max-w-[240px] w-full shadow-2xl flex flex-col items-center text-center gap-3 border border-[#E9EBED]">
             <RotateCw size={32} className="text-[#01a684] animate-spin" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">Menyiapkan File</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+              Menyiapkan File
+            </h3>
             <p className="text-[11px] text-[#86899B]">Mohon tunggu sebentar...</p>
           </div>
         </div>
