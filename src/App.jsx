@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 
 // Halaman Autentikasi & Registrasi
 import Login from './pages/Login';
-import LoginForm from './pages/LoginForm';
+import LoginForm from './pages/Loginform';
 import Register from './pages/Register';
 import RegisterOTP from './pages/RegisterOTP';
 import RegisterPlan from './pages/RegisterPlan';

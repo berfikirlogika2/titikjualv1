@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
-// Fungsi helper hash password SHA-256
 async function hashPassword(plainPassword) {
   const encoder = new TextEncoder();
   const data = encoder.encode(plainPassword);
@@ -21,49 +20,71 @@ function LoginForm() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!username || !password) {
+    if (!username.trim() || !password) {
       alert('Mohon masukkan username dan password!');
       return;
     }
 
     setIsLoading(true);
     try {
+      const cleanUsername = username.trim();
       const hashedInputPassword = await hashPassword(password);
 
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
-        .eq('username', username.trim())
+        .eq('username', cleanUsername)
         .eq('password', hashedInputPassword)
-        .single();
+        .maybeSingle();
 
-      if (error || !data) {
+      if (error) {
+        throw new Error('Gagal memeriksa akun: ' + error.message);
+      }
+
+      if (!data) {
         throw new Error('Username atau kata sandi salah!');
       }
 
-      // Simpan identitas sesi lengkap ke localStorage agar sinkron di Owner, Admin, & Kasir
+      const normalizedRole = String(data.role || 'kasir').trim().toLowerCase();
+      const displayName = data.full_name || data.nama || data.username;
+
+      const sessionPayload = {
+        user_id: data.id,
+        role: normalizedRole,
+        username: data.username,
+        nama_lengkap: displayName,
+        email: data.email || '',
+        phone: data.phone || '',
+        owner_id: data.owner_id || '',
+        store_name: data.store_name || '',
+        logged_at: new Date().toISOString(),
+      };
+
+      const roleSessionKey = `${normalizedRole}_session`;
+      localStorage.setItem(roleSessionKey, JSON.stringify(sessionPayload));
+
+      localStorage.setItem('active_user_id', data.id);
+      localStorage.setItem('active_role', normalizedRole);
+      localStorage.setItem('active_name', displayName);
+      localStorage.setItem('active_username', data.username);
+
       localStorage.setItem('user_id', data.id);
-      localStorage.setItem('user_role', data.role || 'kasir');
+      localStorage.setItem('user_role', normalizedRole);
       localStorage.setItem('username', data.username);
-      localStorage.setItem('nama_lengkap', data.full_name || data.nama || data.username);
+      localStorage.setItem('nama_lengkap', displayName);
       if (data.email) localStorage.setItem('user_email', data.email);
       if (data.phone) localStorage.setItem('user_phone', data.phone);
+      if (data.owner_id) localStorage.setItem('owner_id', data.owner_id);
 
-      if (data.owner_id) {
-        localStorage.setItem('owner_id', data.owner_id);
-      }
-
-      // Pengecekan status langganan khusus Owner
-      if (data.role === 'owner' && data.subscription_status !== 'active') {
+      if (normalizedRole === 'owner' && data.subscription_status !== 'active') {
         alert('Akun Anda belum memiliki langganan aktif. Silakan selesaikan pembayaran terlebih dahulu.');
         navigate('/register-payment');
         return;
       }
 
-      // Arahkan sesuai role
-      if (data.role === 'owner') {
+      if (normalizedRole === 'owner') {
         navigate('/owner-dashboard');
-      } else if (data.role === 'admin') {
+      } else if (normalizedRole === 'admin') {
         navigate('/admin-dashboard');
       } else {
         navigate('/kasir');
@@ -78,7 +99,6 @@ function LoginForm() {
 
   return (
     <div className="bg-[#01A684] text-slate-800 min-h-screen flex flex-col font-['Inter'] antialiased selection:bg-[#01A684] selection:text-white overflow-x-hidden">
-      {/* Top Section: Branding */}
       <header className="pt-8 pb-10 px-6 flex flex-col items-center text-center relative bg-[#01A684] text-white w-full">
         <div className="w-full flex items-center justify-between mb-4 max-w-md">
           <button
@@ -110,7 +130,6 @@ function LoginForm() {
         </div>
       </header>
 
-      {/* Bottom Section: Login Actions Card */}
       <div className="bg-white text-slate-900 w-full rounded-t-[32px] px-6 py-8 shadow-[0_-12px_40px_rgba(0,0,0,0.12)] flex flex-col flex-1 max-w-md mx-auto overflow-y-auto">
         <div className="text-center mb-6">
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Masuk ke Akun</h1>
@@ -118,7 +137,6 @@ function LoginForm() {
         </div>
 
         <form className="flex flex-col gap-4 w-full" onSubmit={handleSubmit}>
-          {/* Input Username */}
           <div className="flex flex-col gap-1.5 text-left">
             <label className="text-xs font-semibold text-slate-700 tracking-wide" htmlFor="username">
               Nama Pengguna / Username
@@ -139,7 +157,6 @@ function LoginForm() {
             </div>
           </div>
 
-          {/* Input Password */}
           <div className="flex flex-col gap-1.5 text-left">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-slate-700 tracking-wide" htmlFor="password">
@@ -182,7 +199,6 @@ function LoginForm() {
             </div>
           </div>
 
-          {/* Checkbox Remember Me */}
           <div className="flex items-center justify-between mt-1">
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <input
@@ -195,7 +211,6 @@ function LoginForm() {
             </label>
           </div>
 
-          {/* Submit Button */}
           <button
             disabled={isLoading}
             className="w-full bg-[#01A684] hover:bg-[#008769] text-white font-semibold py-3.5 rounded-xl shadow-md hover:shadow-lg active:scale-[0.99] transition-all flex items-center justify-center gap-2 text-sm mt-2 cursor-pointer border-0"
@@ -206,7 +221,6 @@ function LoginForm() {
           </button>
         </form>
 
-        {/* Divider */}
         <div className="relative flex py-5 items-center my-2">
           <div className="flex-grow border-t border-[#E9EBED]"></div>
           <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 bg-white px-2">
@@ -215,7 +229,6 @@ function LoginForm() {
           <div className="flex-grow border-t border-[#E9EBED]"></div>
         </div>
 
-        {/* Social SSO Buttons */}
         <div className="grid grid-cols-2 gap-3">
           <button
             className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer"
@@ -255,7 +268,6 @@ function LoginForm() {
           </button>
         </div>
 
-        {/* Register Prompt */}
         <div className="text-center mt-6 mb-3">
           <p className="text-xs text-slate-600">
             Belum memiliki akun outlet?
@@ -271,7 +283,6 @@ function LoginForm() {
           </p>
         </div>
 
-        {/* Footer */}
         <footer className="text-center mt-auto pt-4 border-t border-slate-100">
           <p className="text-[11px] text-slate-400 font-medium">
             © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi

@@ -92,7 +92,7 @@ export default function AdminDashboard() {
       const now = new Date();
       let txQuery = supabase
         .from('transactions')
-        .select('total_amount, total_pay, type, created_at')
+        .select('total_pay, type, created_at')
         .eq('owner_id', currentOwnerId);
 
       if (activeFilter === 'Minggu') {
@@ -131,7 +131,7 @@ export default function AdminDashboard() {
       let countTrx = 0;
 
       (txs || []).forEach((curr) => {
-        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const amount = Number(curr.total_pay ?? 0);
         const type = curr.type || 'Masuk';
         if (type === 'Masuk') {
           totalOmzet += amount;
@@ -141,7 +141,6 @@ export default function AdminDashboard() {
         }
       });
 
-      // Admin hanya melihat estimasi pengeluaran khusus maintenance (tanpa detail/pengaturan biaya bulanan lain)
       setMaintenanceEstimate(Number(estData?.maintenance || 0));
 
       setDashboardData({
@@ -308,7 +307,6 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          {/* CARD ESTIMASI PENGELUARAN MAINTENANCE SAJA (TANPA DETAIL / PENGATURAN BIAYA LAINNYA) */}
           <div className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white/90 shadow-xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
@@ -420,7 +418,6 @@ export default function AdminDashboard() {
             </div>
           </div>
 
-          {/* SHORTCUT MONITOR TRANSAKSI PER ROLE */}
           <div
             onClick={() => navigate('/admin/transaksi')}
             className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs cursor-pointer hover:border-[#01a684] transition-all flex items-center justify-between"

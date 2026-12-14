@@ -1,17 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  ArrowLeft, Store, Receipt, Download, FileSpreadsheet, FileText, 
-  AlertTriangle, CheckCircle2, HelpCircle, Building2, User, ShieldCheck, Lock 
+import {
+  ArrowLeft,
+  Store,
+  Receipt,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
+  Building2,
+  User,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export default function OwnerPajak() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
-  const [ownerId, setOwnerId] = useState('');
+  const [taxOwnerUuid, setTaxOwnerUuid] = useState('');
   const [totalOmzetTahunan, setTotalOmzetTahunan] = useState(0);
 
   const [tipePemilik, setTipePemilik] = useState('pribadi');
@@ -20,54 +33,93 @@ export default function OwnerPajak() {
   const [potongPajakDiStruk, setPotongPajakDiStruk] = useState(false);
   const [showWarningModal, setShowWarningModal] = useState(false);
 
-  const getOwnerId = () => {
-    return localStorage.getItem('owner_id') || 'toko_123';
+  const getTxOwnerId = async () => {
+    const localId = localStorage.getItem('owner_id');
+    if (localId && localId.trim() !== '') return localId;
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user) {
+      const metaOwner = session.user.user_metadata?.owner_id;
+      if (metaOwner) {
+        localStorage.setItem('owner_id', metaOwner);
+        return metaOwner;
+      }
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('owner_id')
+        .eq('id', session.user.id)
+        .maybeSingle();
+      if (prof?.owner_id) {
+        localStorage.setItem('owner_id', prof.owner_id);
+        return prof.owner_id;
+      }
+      return session.user.id;
+    }
+
+    return 'toko_123';
+  };
+
+  const resolveTaxOwnerUuid = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user?.id && UUID_REGEX.test(session.user.id)) {
+      return session.user.id;
+    }
+
+    const localId = localStorage.getItem('owner_id');
+    if (localId && UUID_REGEX.test(localId)) {
+      return localId;
+    }
+
+    return '';
   };
 
   useEffect(() => {
     const fetchTaxData = async () => {
       setLoading(true);
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        let currentOwnerId = getOwnerId();
+        const currentTxOwnerId = await getTxOwnerId();
+        const currentTaxUuid = await resolveTaxOwnerUuid();
+        setTaxOwnerUuid(currentTaxUuid);
 
-        if (session && session.user) {
-          currentOwnerId = session.user.user_metadata?.owner_id || localStorage.getItem('owner_id') || session.user.id;
-        }
-        setOwnerId(currentOwnerId);
-
-        // Ambil data transaksi dari Supabase untuk menghitung omzet tahun berjalan secara real-time
         const startOfYear = new Date(new Date().getFullYear(), 0, 1).toISOString();
         const { data: txData, error: txError } = await supabase
           .from('transactions')
-          .select('total_amount, total_pay, type')
-          .eq('owner_id', currentOwnerId);
+          .select('total_pay, type, created_at')
+          .eq('owner_id', currentTxOwnerId)
+          .gte('created_at', startOfYear);
 
-        if (!txError && txData && txData.length > 0) {
+        if (!txError && Array.isArray(txData) && txData.length > 0) {
           const sumOmzet = txData.reduce((acc, curr) => {
             const type = curr.type || 'Masuk';
             if (type === 'Masuk') {
-              return acc + (Number(curr.total_pay || curr.total_amount) || 0);
+              return acc + (Number(curr.total_pay) || 0);
             }
             return acc;
           }, 0);
           setTotalOmzetTahunan(sumOmzet);
         } else {
-          setTotalOmzetTahunan(0); // Akun baru / belum ada transaksi otomatis 0
+          setTotalOmzetTahunan(0);
         }
 
-        // Ambil pengaturan pajak toko dari database
-        const { data: taxSettings } = await supabase
-          .from('store_tax_settings')
-          .select('*')
-          .eq('owner_id', currentOwnerId)
-          .maybeSingle();
+        if (currentTaxUuid) {
+          const { data: taxSettings, error: taxError } = await supabase
+            .from('store_tax_settings')
+            .select('business_type, has_npwpd, npwpd_number, auto_tax_active')
+            .eq('owner_id', currentTaxUuid)
+            .maybeSingle();
 
-        if (taxSettings) {
-          setTipePemilik(taxSettings.business_type || 'pribadi');
-          setSudahPunyaNpwpd(taxSettings.has_npwpd || false);
-          setNomorNpwpd(taxSettings.npwpd_number || '');
-          setPotongPajakDiStruk(taxSettings.auto_tax_active || false);
+          if (!taxError && taxSettings) {
+            setTipePemilik(taxSettings.business_type || 'pribadi');
+            setSudahPunyaNpwpd(Boolean(taxSettings.has_npwpd));
+            setNomorNpwpd(taxSettings.npwpd_number || '');
+            setPotongPajakDiStruk(Boolean(taxSettings.auto_tax_active));
+          }
         }
       } catch (err) {
         console.error('Gagal memuat data pajak:', err.message);
@@ -84,7 +136,9 @@ export default function OwnerPajak() {
 
   const handleTogglePajakStruk = (checked) => {
     if (checked && !memenuhiSyaratPajak) {
-      alert(`Omzet tahunan Anda belum mencapai batas minimum wajib pungut pajak daerah (Rp ${thresholdOmzetPajak.toLocaleString('id-ID')}).`);
+      alert(
+        `Omzet tahunan Anda belum mencapai batas minimum wajib pungut pajak daerah (Rp ${thresholdOmzetPajak.toLocaleString('id-ID')}).`
+      );
       return;
     }
     if (checked && !sudahPunyaNpwpd) {
@@ -96,17 +150,25 @@ export default function OwnerPajak() {
 
   const handleSaveSettings = async () => {
     try {
-      const currentOwnerId = ownerId || getOwnerId();
+      const targetUuid = taxOwnerUuid || (await resolveTaxOwnerUuid());
+      if (!targetUuid) {
+        alert('Pengaturan pajak di database membutuhkan sesi login akun dengan UUID valid.');
+        return;
+      }
+
       const { error } = await supabase
         .from('store_tax_settings')
-        .upsert({
-          owner_id: currentOwnerId,
-          business_type: tipePemilik,
-          has_npwpd: sudahPunyaNpwpd,
-          npwpd_number: nomorNpwpd,
-          auto_tax_active: potongPajakDiStruk,
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'owner_id' });
+        .upsert(
+          {
+            owner_id: targetUuid,
+            business_type: tipePemilik,
+            has_npwpd: sudahPunyaNpwpd,
+            npwpd_number: nomorNpwpd,
+            auto_tax_active: potongPajakDiStruk,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'owner_id' }
+        );
 
       if (error) throw error;
       alert('Pengaturan pajak berhasil disimpan dan disinkronkan ke Supabase!');
@@ -118,32 +180,26 @@ export default function OwnerPajak() {
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
-      
-      {/* HEADER RESPONSIF */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
-          <button 
-            onClick={() => navigate(-1)} 
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
             className="w-8 h-8 lg:w-9 lg:h-9 flex items-center justify-center text-slate-700 hover:bg-slate-200/60 rounded-full transition-colors cursor-pointer shrink-0 border-0 bg-transparent"
           >
             <ArrowLeft size={16} />
           </button>
-          
+
           <h1 className="text-[11px] lg:text-sm font-bold uppercase tracking-wider text-[#181b2b] absolute left-1/2 -translate-x-1/2 truncate max-w-[200px] text-center">
-            Pajak & Kepatuhan Usaha
+            Pajak &amp; Kepatuhan Usaha
           </h1>
 
           <div className="w-8 h-8 shrink-0" />
         </div>
       </header>
 
-      {/* KONTEN UTAMA RESPONSIF */}
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
-
-        {/* KOLOM KIRI (7 Kolom di Desktop) */}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
-
-          {/* HERO CARD STATUS OMZET */}
           <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-7 shadow-md relative overflow-hidden flex flex-col justify-between">
             <div className="relative z-10 w-full">
               <span className="text-[9px] lg:text-xs font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
@@ -156,9 +212,13 @@ export default function OwnerPajak() {
                     {loading ? 'Memuat...' : `Rp ${totalOmzetTahunan.toLocaleString('id-ID')}`}
                   </h2>
                 </div>
-                <div className={`px-3 py-1.5 rounded-xl text-[10px] lg:text-xs font-bold border flex items-center gap-1.5 ${
-                  memenuhiSyaratPajak ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300' : 'bg-amber-500/20 border-amber-400 text-amber-200'
-                }`}>
+                <div
+                  className={`px-3 py-1.5 rounded-xl text-[10px] lg:text-xs font-bold border flex items-center gap-1.5 ${
+                    memenuhiSyaratPajak
+                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                      : 'bg-amber-500/20 border-amber-400 text-amber-200'
+                  }`}
+                >
                   {memenuhiSyaratPajak ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
                   <span>{memenuhiSyaratPajak ? 'Memenuhi Syarat Wajib Pajak' : 'Belum Wajib Pajak'}</span>
                 </div>
@@ -166,14 +226,15 @@ export default function OwnerPajak() {
             </div>
           </div>
 
-          {/* SECTION 1: PPH UMKM */}
           <section className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3">
             <div className="flex items-center gap-2.5 border-b border-[#E9EBED]/60 pb-2.5">
               <div className="w-8 h-8 rounded-xl bg-emerald-100 text-[#01a684] flex items-center justify-center shrink-0">
                 <Store size={16} />
               </div>
               <div>
-                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">1. Pajak Penghasilan Toko (PPh Final)</h3>
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                  1. Pajak Penghasilan Toko (PPh Final)
+                </h3>
                 <p className="text-[9px] lg:text-[10px] text-[#86899B]">Beban pajak resmi PPh 0,5% UMKM</p>
               </div>
             </div>
@@ -185,7 +246,9 @@ export default function OwnerPajak() {
                   type="button"
                   onClick={() => setTipePemilik('pribadi')}
                   className={`p-3 rounded-2xl border text-left flex flex-col gap-1 transition-all cursor-pointer bg-white ${
-                    tipePemilik === 'pribadi' ? 'border-[#01a684] bg-emerald-50/50 text-[#181b2b] shadow-2xs' : 'border-[#E9EBED] text-[#86899B]'
+                    tipePemilik === 'pribadi'
+                      ? 'border-[#01a684] bg-emerald-50/50 text-[#181b2b] shadow-2xs'
+                      : 'border-[#E9EBED] text-[#86899B]'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-bold text-xs">
@@ -199,7 +262,9 @@ export default function OwnerPajak() {
                   type="button"
                   onClick={() => setTipePemilik('badan')}
                   className={`p-3 rounded-2xl border text-left flex flex-col gap-1 transition-all cursor-pointer bg-white ${
-                    tipePemilik === 'badan' ? 'border-[#01a684] bg-emerald-50/50 text-[#181b2b] shadow-2xs' : 'border-[#E9EBED] text-[#86899B]'
+                    tipePemilik === 'badan'
+                      ? 'border-[#01a684] bg-emerald-50/50 text-[#181b2b] shadow-2xs'
+                      : 'border-[#E9EBED] text-[#86899B]'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-bold text-xs">
@@ -219,9 +284,14 @@ export default function OwnerPajak() {
                   </div>
                   <p className="text-[10px] text-[#86899B] leading-relaxed">
                     {totalOmzetTahunan <= 500000000 ? (
-                      <span>Omzet Anda saat ini <b>belum melewati Rp500 Juta</b>. Anda dibebaskan dari pemotongan PPh Final UMKM (Rp 0).</span>
+                      <span>
+                        Omzet Anda saat ini <b>belum melewati Rp500 Juta</b>. Anda dibebaskan dari
+                        pemotongan PPh Final UMKM (Rp 0).
+                      </span>
                     ) : (
-                      <span>Omzet Anda telah melewati Rp500 Juta. Kelebihan omzet dikenakan PPh Final 0,5%.</span>
+                      <span>
+                        Omzet Anda telah melewati Rp500 Juta. Kelebihan omzet dikenakan PPh Final 0,5%.
+                      </span>
                     )}
                   </p>
                 </>
@@ -231,26 +301,25 @@ export default function OwnerPajak() {
                     <HelpCircle size={14} /> Status PPh Badan PT/CV
                   </div>
                   <p className="text-[10px] text-[#86899B] leading-relaxed">
-                    Wajib menyetorkan <b>0.5% dari total omzet bulanan</b> tanpa batasan threshold perorangan.
+                    Wajib menyetorkan <b>0.5% dari total omzet bulanan</b> tanpa batasan threshold
+                    perorangan.
                   </p>
                 </>
               )}
             </div>
           </section>
-
         </div>
 
-        {/* KOLOM KANAN (5 Kolom di Desktop) */}
         <div className="lg:col-span-5 flex flex-col gap-3 lg:gap-5 w-full">
-
-          {/* SECTION 2: PAJAK STRUK PEMBELI */}
           <section className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3">
             <div className="flex items-center gap-2.5 border-b border-[#E9EBED]/60 pb-2.5">
               <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
                 <Receipt size={16} />
               </div>
               <div>
-                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">2. Pajak Restoran / Pembeli (10%)</h3>
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                  2. Pajak Restoran / Pembeli (10%)
+                </h3>
                 <p className="text-[9px] lg:text-[10px] text-[#86899B]">Otomatis di kasir berdasarkan omzet</p>
               </div>
             </div>
@@ -259,7 +328,8 @@ export default function OwnerPajak() {
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-2 text-[10px] text-amber-800">
                 <Lock size={15} className="shrink-0 mt-0.5" />
                 <p className="leading-relaxed">
-                  Fitur pungut pajak 10% dikunci otomatis karena omzet tahunan belum mencapai ambang batas wajib pajak daerah (Rp 360 Juta).
+                  Fitur pungut pajak 10% dikunci otomatis karena omzet tahunan belum mencapai ambang
+                  batas wajib pajak daerah (Rp 360 Juta).
                 </p>
               </div>
             )}
@@ -272,16 +342,23 @@ export default function OwnerPajak() {
                   disabled={!memenuhiSyaratPajak}
                   onClick={() => setSudahPunyaNpwpd(true)}
                   className={`py-2 rounded-xl font-bold text-xs border text-center transition-all cursor-pointer ${
-                    sudahPunyaNpwpd ? 'bg-[#01a684] text-white border-[#01a684]' : 'bg-white text-[#86899B] border-[#E9EBED]'
+                    sudahPunyaNpwpd
+                      ? 'bg-[#01a684] text-white border-[#01a684]'
+                      : 'bg-white text-[#86899B] border-[#E9EBED]'
                   } ${!memenuhiSyaratPajak ? 'opacity-50 cursor-not-allowed' : ''}`}
                 >
                   Sudah Ada NPWPD
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setSudahPunyaNpwpd(false); setPotongPajakDiStruk(false); }}
+                  onClick={() => {
+                    setSudahPunyaNpwpd(false);
+                    setPotongPajakDiStruk(false);
+                  }}
                   className={`py-2 rounded-xl font-bold text-xs border text-center transition-all cursor-pointer ${
-                    !sudahPunyaNpwpd ? 'bg-[#181b2b] text-white border-[#181b2b]' : 'bg-white text-[#86899B] border-[#E9EBED]'
+                    !sudahPunyaNpwpd
+                      ? 'bg-[#181b2b] text-white border-[#181b2b]'
+                      : 'bg-white text-[#86899B] border-[#E9EBED]'
                   }`}
                 >
                   Belum Terdaftar
@@ -305,7 +382,7 @@ export default function OwnerPajak() {
             <div className="p-3 bg-[#F1F2F6]/80 rounded-2xl flex items-center justify-between border border-[#E9EBED]/50">
               <div className="flex flex-col gap-0.5">
                 <span className="text-xs font-bold text-[#181b2b]">Aktifkan Pajak 10% di Kasir</span>
-                <span className="text-[9px] text-[#86899B]">Sesuai validasi omzet & izin</span>
+                <span className="text-[9px] text-[#86899B]">Sesuai validasi omzet &amp; izin</span>
               </div>
               <input
                 type="checkbox"
@@ -317,20 +394,22 @@ export default function OwnerPajak() {
             </div>
           </section>
 
-          {/* SECTION 3: DOWNLOAD LAPORAN */}
           <section className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs flex flex-col gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-emerald-100 text-[#01a684] flex items-center justify-center shrink-0">
                 <Download size={16} />
               </div>
               <div>
-                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">Unduh Laporan Siap Lapor</h3>
+                <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b]">
+                  Unduh Laporan Siap Lapor
+                </h3>
                 <p className="text-[9px] lg:text-[10px] text-[#86899B]">Rekap bulanan untuk pajak</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <button 
+              <button
+                type="button"
                 onClick={() => alert('Mengunduh Laporan Excel Pajak...')}
                 className="p-2.5 border border-[#E9EBED] rounded-xl flex items-center gap-2 hover:bg-slate-50 cursor-pointer text-left transition-all bg-white"
               >
@@ -341,7 +420,8 @@ export default function OwnerPajak() {
                 </div>
               </button>
 
-              <button 
+              <button
+                type="button"
                 onClick={() => alert('Mengunduh Laporan PDF Pajak...')}
                 className="p-2.5 border border-[#E9EBED] rounded-xl flex items-center gap-2 hover:bg-slate-50 cursor-pointer text-left transition-all bg-white"
               >
@@ -354,18 +434,16 @@ export default function OwnerPajak() {
             </div>
           </section>
 
-          <button 
+          <button
+            type="button"
             onClick={handleSaveSettings}
             className="w-full bg-[#01a684] text-white font-bold py-3 rounded-xl shadow-xs hover:opacity-90 transition-all cursor-pointer text-xs border-0"
           >
             Simpan Pengaturan Kepatuhan Pajak
           </button>
-
         </div>
-
       </main>
 
-      {/* MODAL PERINGATAN */}
       {showWarningModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-xs w-full shadow-2xl flex flex-col gap-3 border border-red-100 text-xs">
@@ -374,17 +452,27 @@ export default function OwnerPajak() {
               <h3 className="font-bold text-xs uppercase tracking-wider">Peringatan Izin</h3>
             </div>
             <p className="text-[11px] text-[#86899B] leading-relaxed">
-              Memungut pajak tanpa mendaftarkan izin NPWPD resmi ke dinas terkait menyalahi aturan perpajakan daerah.
+              Memungut pajak tanpa mendaftarkan izin NPWPD resmi ke dinas terkait menyalahi aturan
+              perpajakan daerah.
             </p>
             <div className="flex justify-end gap-2 mt-1">
               <button
-                onClick={() => { setSudahPunyaNpwpd(true); setPotongPajakDiStruk(true); setShowWarningModal(false); }}
+                type="button"
+                onClick={() => {
+                  setSudahPunyaNpwpd(true);
+                  setPotongPajakDiStruk(true);
+                  setShowWarningModal(false);
+                }}
                 className="px-3 py-1.5 border border-[#E9EBED] text-[#181b2b] text-[10px] font-bold rounded-xl cursor-pointer bg-transparent"
               >
                 Sudah Punya
               </button>
               <button
-                onClick={() => { setPotongPajakDiStruk(false); setShowWarningModal(false); }}
+                type="button"
+                onClick={() => {
+                  setPotongPajakDiStruk(false);
+                  setShowWarningModal(false);
+                }}
                 className="px-3 py-1.5 bg-red-500 text-white text-[10px] font-bold rounded-xl cursor-pointer shadow-xs border-0"
               >
                 Batal
@@ -395,7 +483,6 @@ export default function OwnerPajak() {
       )}
 
       <OwnerBottomNav />
-
     </div>
   );
 }

@@ -101,7 +101,6 @@ const buildFullChartSlots = (now, granularity) => {
   return slots;
 };
 
-// Parse keterangan seperti "Take Away | 5x Kopi gula aren, 5x air mineral, 5x tehpucuk"
 const parseSoldItemsFromText = (tx) => {
   const rawText = String(
     tx?.notes || tx?.description || tx?.keterangan || tx?.summary || ''
@@ -209,7 +208,6 @@ export default function OwnerLaporan() {
       try {
         const currentOwnerId = await getActiveOwnerId();
         const now = new Date();
-        let txData = [];
 
         const chartLookbackStart =
           chartGranularity === 'Tahunan'
@@ -234,41 +232,24 @@ export default function OwnerLaporan() {
             ? filterStartDate
             : chartLookbackStart;
 
-        try {
-          let query = supabase
-            .from('transactions')
-            .select('*, transaction_items(*)')
-            .eq('owner_id', currentOwnerId)
-            .gte('created_at', effectiveQueryStart.toISOString())
-            .order('created_at', { ascending: false });
+        let txQuery = supabase
+          .from('transactions')
+          .select('id, owner_id, type, payment_method, total_pay, cashier_name, staff_helper, notes, created_at')
+          .eq('owner_id', currentOwnerId)
+          .gte('created_at', effectiveQueryStart.toISOString())
+          .order('created_at', { ascending: false });
 
-          if (activeFilter === 'Kustom' && endDate) {
-            query = query.lte('created_at', `${endDate}T23:59:59`);
-          }
-
-          const { data, error } = await query;
-          if (error) throw error;
-          txData = data || [];
-        } catch {
-          let fallbackQuery = supabase
-            .from('transactions')
-            .select('*')
-            .eq('owner_id', currentOwnerId)
-            .gte('created_at', effectiveQueryStart.toISOString())
-            .order('created_at', { ascending: false });
-
-          if (activeFilter === 'Kustom' && endDate) {
-            fallbackQuery = fallbackQuery.lte('created_at', `${endDate}T23:59:59`);
-          }
-
-          const { data } = await fallbackQuery;
-          txData = data || [];
+        if (activeFilter === 'Kustom' && endDate) {
+          txQuery = txQuery.lte('created_at', `${endDate}T23:59:59`);
         }
 
-        const [{ data: prodData }, { data: bahanData }] = await Promise.all([
+        const [{ data: txs }, { data: prodData }, { data: bahanData }] = await Promise.all([
+          txQuery,
           supabase.from('products').select('*').eq('owner_id', currentOwnerId),
           supabase.from('ingredients').select('*').eq('owner_id', currentOwnerId),
         ]);
+
+        const txData = txs || [];
 
         const ingMap = new Map();
         (bahanData || []).forEach((ing) => {
@@ -336,7 +317,7 @@ export default function OwnerLaporan() {
               return sum + lookupProductHpp(item) * qty;
             }, 0);
           }
-          return Number(tx?.hpp ?? tx?.total_hpp ?? tx?.modal ?? 0) || 0;
+          return 0;
         };
 
         let totalOmzet = 0;
@@ -370,7 +351,7 @@ export default function OwnerLaporan() {
         };
 
         txData.forEach((tx) => {
-          const amount = Number(tx.total_pay ?? tx.total_amount ?? 0) || 0;
+          const amount = Number(tx.total_pay ?? 0) || 0;
           const rawType = String(tx.type || 'Masuk').toLowerCase();
           const isKeluar =
             rawType === 'keluar' || rawType === 'pengeluaran' || rawType === 'expense';
@@ -381,11 +362,7 @@ export default function OwnerLaporan() {
           const slotIdx = slotIndexByKey.get(bKey);
 
           const hppProdukTx = !isKeluar ? Math.round(calcSoldItemsHpp(tx)) : 0;
-          const hppKeluarTx = isKeluar
-            ? Math.round(
-                Number(tx?.hpp ?? tx?.total_hpp ?? tx?.modal ?? 0) || calcSoldItemsHpp(tx) || amount
-              )
-            : 0;
+          const hppKeluarTx = isKeluar ? Math.round(calcSoldItemsHpp(tx) || amount) : 0;
 
           if (slotIdx !== undefined) {
             if (!isKeluar) {
@@ -409,7 +386,7 @@ export default function OwnerLaporan() {
               }
 
               staffTransactions.push({
-                title: `Penjualan (${tx.cashier_name || tx.actor_name || 'Kasir'})`,
+                title: `Penjualan (${tx.cashier_name || 'Kasir'})`,
                 desc: `Metode: ${(tx.payment_method || 'Tunai').toUpperCase()} • HPP: Rp ${hppProdukTx.toLocaleString(
                   'id-ID'
                 )}`,
@@ -418,8 +395,8 @@ export default function OwnerLaporan() {
               });
             } else {
               staffTransactions.push({
-                title: `Transaksi Keluar (${tx.cashier_name || tx.actor_name || 'Kasir'})`,
-                desc: `${tx.notes || tx.description || 'Pengeluaran / Beban Operasional'}`,
+                title: `Transaksi Keluar (${tx.cashier_name || 'Kasir'})`,
+                desc: `${tx.notes || 'Pengeluaran / Beban Operasional'}`,
                 amount: `- Rp ${amount.toLocaleString('id-ID')}`,
                 isLoss: true,
               });
@@ -430,8 +407,6 @@ export default function OwnerLaporan() {
         const labaBersih = totalOmzet - totalHppProdukTerjual;
         const marginPct = totalOmzet > 0 ? Math.round((labaBersih / totalOmzet) * 100) : 0;
 
-        // Aset Produk Jadi: nilai keseluruhan produk yang tersedia jika semua stok produk terjual
-        // Otomatis berubah saat stok produk bertambah atau berkurang
         let asetProdukJadi = 0;
         (prodData || []).forEach((p) => {
           const stok = Number(p.stok_manual ?? p.stok ?? p.stock ?? 0) || 0;

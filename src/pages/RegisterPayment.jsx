@@ -10,11 +10,10 @@ function RegisterPayment() {
     name: 'Paket Growth',
     key: 'growth',
     cycle: 'monthly',
-    price: 250000
+    price: 250000,
   });
 
   useEffect(() => {
-    // Ambil data pilihan dari localStorage
     const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
     const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
     const savedPrice = localStorage.getItem('totalPrice');
@@ -24,7 +23,7 @@ function RegisterPayment() {
 
     if (savedPlan === 'starter') {
       planName = 'Paket Starter';
-      defaultPrice = savedCycle === 'yearly' ? 1350000 : 150000; 
+      defaultPrice = savedCycle === 'yearly' ? 1350000 : 150000;
     } else if (savedPlan === 'growth') {
       planName = 'Paket Growth';
       defaultPrice = savedCycle === 'yearly' ? 2700000 : 250000;
@@ -37,11 +36,10 @@ function RegisterPayment() {
       name: planName,
       key: savedPlan,
       cycle: savedCycle,
-      price: savedPrice ? Number(savedPrice) : defaultPrice
+      price: savedPrice ? Number(savedPrice) : defaultPrice,
     });
 
-    // Load Midtrans Snap Script
-    const midtransScriptUrl = 'https://app.sandbox.midtrans.com/snap/snap.js'; 
+    const midtransScriptUrl = 'https://app.sandbox.midtrans.com/snap/snap.js';
     const myClientKey = 'Mid-client-QYOPB6cvl1hbPgMW';
 
     if (!document.getElementById('midtrans-script')) {
@@ -56,22 +54,25 @@ function RegisterPayment() {
   const handlePay = async () => {
     setLoading(true);
     try {
-      // 1. Ambil data dari localStorage
-      const ownerId = localStorage.getItem('owner_id') || `toko_${Math.floor(100 + Math.random() * 900)}`;
+      const ownerId =
+        localStorage.getItem('owner_id') ||
+        localStorage.getItem('active_user_id') ||
+        `toko_${Math.floor(100 + Math.random() * 900)}`;
       const registeredEmail = localStorage.getItem('regEmail') || 'owner@titikjual.com';
-      const ownerName = localStorage.getItem('nama_lengkap') || 'Owner Titik Jual';
+      const ownerName =
+        localStorage.getItem('active_name') ||
+        localStorage.getItem('nama_lengkap') ||
+        'Owner Titik Jual';
 
       const currentUser = {
         id: ownerId,
         email: registeredEmail,
         full_name: ownerName,
-        phone: '081234567890'
+        phone: '081234567890',
       };
 
-      // 2. Buat order_id yang unik
       const uniqueOrderId = `TITIKJUAL-${currentUser.id}-${Date.now()}`;
 
-      // 3. Panggil backend Edge Function Midtrans
       const data = await createMidtransTransaction({
         order_id: uniqueOrderId,
         gross_amount: planDetails.price,
@@ -79,41 +80,60 @@ function RegisterPayment() {
           id: planDetails.key,
           name: `${planDetails.name} (${planDetails.cycle === 'yearly' ? 'Tahunan' : 'Bulanan'})`,
           price: planDetails.price,
-          quantity: 1
+          quantity: 1,
         },
         customer: {
           email: currentUser.email,
           full_name: currentUser.full_name,
-          phone: currentUser.phone
-        }
+          phone: currentUser.phone,
+        },
       });
 
       const snapToken = data.token;
+      if (!snapToken || !window.snap) {
+        throw new Error('Layanan pembayaran Midtrans belum siap. Silakan muat ulang halaman.');
+      }
 
-      // 4. Buka Midtrans Snap Pop-up
       window.snap.pay(snapToken, {
         onSuccess: async function (result) {
           localStorage.setItem('paymentResult', JSON.stringify(result));
-          
+
           try {
             const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
             const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
-            
+
             const daysToAdd = savedCycle === 'yearly' ? 365 : 30;
             const expiryDate = new Date();
             expiryDate.setDate(expiryDate.getDate() + daysToAdd);
 
-            await supabase
-              .from('profiles')
-              .update({
-                subscription_plan: savedPlan,
-                billing_cycle: savedCycle,
-                subscription_status: 'active',
-                subscription_expires_at: expiryDate.toISOString(),
-                last_payment_id: result.transaction_id || uniqueOrderId
-              })
-              .eq('owner_id', ownerId);
+            const updatePayload = {
+              subscription_plan: savedPlan,
+              billing_cycle: savedCycle,
+              subscription_status: 'active',
+              subscription_expires_at: expiryDate.toISOString(),
+              last_payment_id: result.transaction_id || uniqueOrderId,
+            };
 
+            const {
+              data: { user },
+            } = await supabase.auth.getUser();
+            const regProfileId = localStorage.getItem('regProfileId');
+            const activeUserId = localStorage.getItem('active_user_id');
+            const storedOwnerId = localStorage.getItem('owner_id');
+
+            if (user) {
+              await supabase.from('profiles').update(updatePayload).eq('id', user.id);
+            } else if (regProfileId) {
+              await supabase.from('profiles').update(updatePayload).eq('id', regProfileId);
+            } else if (activeUserId) {
+              await supabase.from('profiles').update(updatePayload).eq('id', activeUserId);
+            } else if (storedOwnerId) {
+              await supabase
+                .from('profiles')
+                .update(updatePayload)
+                .eq('owner_id', storedOwnerId)
+                .eq('role', 'owner');
+            }
           } catch (dbErr) {
             console.error('Gagal memperbarui status database setelah pembayaran:', dbErr);
           }
@@ -121,18 +141,17 @@ function RegisterPayment() {
           navigate('/register-success');
         },
         onPending: function (result) {
-          alert("Pembayaran tertunda. Selesaikan pembayaran Anda.");
+          alert('Pembayaran tertunda. Selesaikan pembayaran Anda.');
           console.log(result);
         },
         onError: function (result) {
-          alert("Pembayaran gagal! Silakan coba lagi.");
+          alert('Pembayaran gagal! Silakan coba lagi.');
           console.log(result);
         },
         onClose: function () {
           alert('Anda menutup jendela pembayaran sebelum selesai.');
-        }
+        },
       });
-
     } catch (err) {
       console.error('Payment Error:', err);
       alert('Gagal memproses pembayaran: ' + (err.message || 'Terjadi kesalahan sistem'));
@@ -144,18 +163,16 @@ function RegisterPayment() {
   return (
     <div className="bg-[#01A684] font-sans antialiased text-[#181b2b] min-h-screen flex flex-col items-center justify-between">
       <div className="w-full max-w-md min-h-screen flex flex-col justify-between">
-        
-        {/* Header */}
         <header className="pt-8 pb-7 px-6 flex items-center justify-between relative text-white">
-          <button 
+          <button
             type="button"
             onClick={() => navigate(-1)}
-            aria-label="Kembali" 
+            aria-label="Kembali"
             className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/35 backdrop-blur-md flex items-center justify-center transition-transform active:scale-90 border-0 cursor-pointer"
           >
             <span className="material-symbols-outlined text-[20px]">arrow_back</span>
           </button>
-          
+
           <div className="flex flex-col items-center">
             <div className="flex items-center text-white tracking-tight">
               <span className="text-2xl font-bold tracking-tight">titik</span>
@@ -166,17 +183,17 @@ function RegisterPayment() {
           <div className="w-10 h-10"></div>
         </header>
 
-        {/* Main Card */}
         <main className="w-full bg-white rounded-t-[36px] shadow-2xl px-6 pt-7 pb-10 flex-1 flex flex-col justify-between">
           <div>
             <div className="text-center mb-6">
-              <h1 className="text-2xl font-bold text-[#181b2b] tracking-tight">Konfirmasi & Pembayaran</h1>
+              <h1 className="text-2xl font-bold text-[#181b2b] tracking-tight">
+                Konfirmasi &amp; Pembayaran
+              </h1>
               <p className="text-xs text-[#86899B] mt-1.5 leading-relaxed">
                 Selesaikan pembayaran langganan Anda untuk mengaktifkan sistem kasir Titik Jual.
               </p>
             </div>
 
-            {/* Stepper Indicator */}
             <div className="flex items-center justify-center mb-7 px-4">
               <div className="flex items-center w-full max-w-xs relative">
                 <div className="flex flex-col items-center z-10">
@@ -209,7 +226,6 @@ function RegisterPayment() {
               </div>
             </div>
 
-            {/* Ringkasan Pesanan Card */}
             <div className="bg-[#F1F2F6]/60 border border-[#E9EBED] rounded-2xl p-5 mb-5 space-y-3">
               <div className="flex items-center justify-between border-b border-[#E9EBED] pb-2">
                 <h3 className="text-sm font-bold text-[#181b2b]">Ringkasan Langganan</h3>
@@ -221,7 +237,7 @@ function RegisterPayment() {
                   Ubah Paket
                 </button>
               </div>
-              
+
               <div className="flex justify-between text-xs">
                 <span className="text-[#86899B]">Paket Dipilih</span>
                 <span className="font-semibold text-[#181b2b]">{planDetails.name}</span>
@@ -240,7 +256,6 @@ function RegisterPayment() {
               </div>
             </div>
 
-            {/* Info Pembayaran */}
             <div className="bg-[#01A684]/10 border border-[#01A684]/30 rounded-xl p-4 mb-6">
               <div className="flex items-start gap-3">
                 <span className="material-symbols-outlined text-[#01A684] text-xl mt-0.5">info</span>
@@ -250,18 +265,17 @@ function RegisterPayment() {
               </div>
             </div>
 
-            {/* Tombol Aksi */}
             <div className="flex items-center gap-3">
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={() => navigate(-1)}
                 className="w-1/3 py-3 px-3 rounded-xl bg-[#F1F2F6] hover:bg-gray-200 text-[#181b2b] font-semibold text-xs transition-colors flex items-center justify-center gap-1 cursor-pointer border-0"
               >
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                 <span>Kembali</span>
               </button>
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={handlePay}
                 disabled={loading}
                 className="flex-1 py-3.5 px-4 rounded-xl bg-[#01A684] hover:bg-[#008769] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] cursor-pointer border-0 disabled:opacity-50"
@@ -273,10 +287,11 @@ function RegisterPayment() {
           </div>
 
           <div className="text-center pt-5 mt-3 border-t border-[#E9EBED]/60">
-            <p className="text-[10px] text-[#86899B]">© 2026 Titik Jual • Solusi Pintar Manajemen Transaksi</p>
+            <p className="text-[10px] text-[#86899B]">
+              © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+            </p>
           </div>
         </main>
-
       </div>
     </div>
   );

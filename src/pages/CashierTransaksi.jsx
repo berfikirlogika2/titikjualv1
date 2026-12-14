@@ -149,7 +149,7 @@ export default function CashierTransaksi() {
       const currentOwnerId = await getActiveOwnerId();
       let query = supabase
         .from('transactions')
-        .select('*')
+        .select('id, total_pay, type, payment_method, cashier_name, notes, created_at')
         .eq('owner_id', currentOwnerId)
         .order('created_at', { ascending: false });
 
@@ -172,7 +172,7 @@ export default function CashierTransaksi() {
       let countK = 0;
 
       const formatted = (data || []).map((tx, idx) => {
-        const amount = Number(tx.total_pay ?? tx.total_amount ?? 0);
+        const amount = Number(tx.total_pay ?? 0);
         const isMasuk = (tx.type || 'Masuk') === 'Masuk';
         const methodLower = (tx.payment_method || '').toLowerCase();
         const isCash = methodLower.includes('cash') || methodLower.includes('tunai') || !tx.payment_method;
@@ -188,13 +188,13 @@ export default function CashierTransaksi() {
 
         return {
           id: tx.id || `TRX-${idx + 1}`,
-          code: tx.invoice_no || tx.transaction_code || `TRX-${String(idx + 1).padStart(4, '0')}`,
+          code: `TRX-${String(idx + 1).padStart(4, '0')}`,
           date: tx.created_at ? tx.created_at.replace('T', ' ').substring(0, 16) : '-',
           staff: `${tx.cashier_name || profile.name} • ${(tx.payment_method || (isMasuk ? 'CASH' : 'KAS KELUAR')).toUpperCase()}`,
           amount,
           isMasuk,
           notes: tx.notes || '',
-          receipt_url: tx.receipt_url || null,
+          receipt_url: null,
         };
       });
 
@@ -349,49 +349,31 @@ export default function CashierTransaksi() {
     setSubmittingExpense(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
-      let receiptUrl = null;
-
       if (expenseFile) {
         const optimizedFile = await compressImage(expenseFile);
         const fileName = `expense_${Date.now()}.jpg`;
         const filePath = `${currentOwnerId}/${fileName}`;
-
-        const { error: uploadError } = await supabase.storage.from('receipts').upload(filePath, optimizedFile);
-        if (!uploadError) {
-          const { data: urlData } = supabase.storage.from('receipts').getPublicUrl(filePath);
-          receiptUrl = urlData?.publicUrl || null;
-        }
+        await supabase.storage.from('receipts').upload(filePath, optimizedFile);
       }
 
-      const expCode = `EXP-${Math.floor(1000 + Math.random() * 9000)}`;
-      const fullExpensePayload = {
-        owner_id: currentOwnerId,
-        cashier_name: profile.name,
-        type: 'Keluar',
-        payment_method: 'Kas Keluar',
-        total_amount: amountVal,
-        total_pay: amountVal,
-        notes: expenseDesc.trim(),
-        receipt_url: receiptUrl,
-        invoice_no: expCode,
-        transaction_code: expCode,
-        created_at: new Date().toISOString(),
-      };
-
-      const { error: insertError } = await supabase.from('transactions').insert([fullExpensePayload]);
-      if (insertError) {
-        // Auto-fallback jika schema cache Supabase belum ter-reload
-        const minimalExpensePayload = {
+      const { error: insertError } = await supabase.from('transactions').insert([
+        {
           owner_id: currentOwnerId,
           cashier_name: profile.name,
-          payment_method: 'Kas Keluar',
-          total_amount: amountVal,
+          type: 'Keluar',
+          subtotal: amountVal,
+          tax: 0,
+          discount: 0,
           total_pay: amountVal,
+          amount_paid: amountVal,
+          change_amount: 0,
+          payment_method: 'Kas Keluar',
+          notes: expenseDesc.trim(),
           created_at: new Date().toISOString(),
-        };
-        const { error: fallbackErr } = await supabase.from('transactions').insert([minimalExpensePayload]);
-        if (fallbackErr) throw fallbackErr;
-      }
+        },
+      ]);
+
+      if (insertError) throw insertError;
 
       alert('Pengeluaran dadakan berhasil dicatat!');
       setShowExpenseModal(false);
@@ -417,7 +399,6 @@ export default function CashierTransaksi() {
 
   return (
     <div className="bg-[#F1F2F6] text-[#1A1A1A] font-sans min-h-screen flex flex-col relative pb-[120px] lg:pb-12">
-      {/* HEADER */}
       <header className="sticky pt-6 pb-4 px-4 md:px-8 lg:px-12 top-0 backdrop-blur-md z-40 flex items-center justify-between bg-[#F1F2F6]/90 border-b border-gray-200/50">
         <button
           type="button"
@@ -446,9 +427,7 @@ export default function CashierTransaksi() {
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
       <main className="w-full max-w-4xl lg:max-w-6xl mx-auto px-4 md:px-8 flex flex-col gap-4 mt-4">
-        {/* KONTROL SHIFT & CATAT PENGELUARAN */}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs flex items-center justify-between flex-1">
             <div className="flex items-center gap-3">
@@ -495,7 +474,6 @@ export default function CashierTransaksi() {
           </button>
         </div>
 
-        {/* MODAL BUKA / TUTUP SHIFT */}
         {showShiftModal && (
           <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-6 backdrop-blur-sm">
             <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-xl space-y-4">
@@ -598,7 +576,6 @@ export default function CashierTransaksi() {
           </div>
         )}
 
-        {/* MODAL CATAT PENGELUARAN DADAKAN */}
         {showExpenseModal && (
           <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-6 backdrop-blur-sm">
             <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-xl space-y-4">
@@ -666,7 +643,6 @@ export default function CashierTransaksi() {
           </div>
         )}
 
-        {/* SUMMARY CARD MASUK & KELUAR */}
         <div className="bg-white rounded-2xl p-5 border border-gray-100 shadow-xs">
           <div className="grid grid-cols-2 gap-4">
             <div className="flex flex-col pr-4 border-r border-gray-100">
@@ -693,7 +669,6 @@ export default function CashierTransaksi() {
           </div>
         </div>
 
-        {/* FILTER PERIODE */}
         <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
           {['Hari Ini', 'Bulan Ini', 'Semua'].map((filter) => (
             <button
@@ -711,7 +686,6 @@ export default function CashierTransaksi() {
           ))}
         </div>
 
-        {/* TABEL RIWAYAT TRANSAKSI */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
           <div className="overflow-x-auto hide-scrollbar">
             <table className="w-full text-left min-w-[650px]">

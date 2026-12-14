@@ -37,11 +37,9 @@ export default function OwnerDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [notificationStatus, setNotificationStatus] = useState('default');
 
-  // Drawer garis 3 & modal menu tambahan
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [activeToolModal, setActiveToolModal] = useState(null); // 'cashflow' | 'branches' | 'ewallet' | 'about' | null
+  const [activeToolModal, setActiveToolModal] = useState(null);
 
-  // State Pemasukan / Pengeluaran Manual Owner
   const [cfForm, setCfForm] = useState({
     type: 'Masuk',
     category: 'Operasional',
@@ -54,7 +52,6 @@ export default function OwnerDashboardPage() {
   const [savingCf, setSavingCf] = useState(false);
   const [cfMessage, setCfMessage] = useState('');
 
-  // State Informasi Cabang (Tahap Pengembangan)
   const [branches, setBranches] = useState([
     {
       id: 'outlet-utama',
@@ -72,7 +69,6 @@ export default function OwnerDashboardPage() {
   const [savingBranch, setSavingBranch] = useState(false);
   const [branchNotice, setBranchNotice] = useState('');
 
-  // State Dompet Digital (DANA, GoPay, QRIS - Dalam Proses Pengembangan)
   const [ewallets, setEwallets] = useState([
     {
       id: 'dana',
@@ -187,78 +183,24 @@ export default function OwnerDashboardPage() {
   };
 
   const loadExtraDrawerData = async (ownerId) => {
-    // 1. Muat cabang dari Supabase jika tabel branches tersedia, lalu fallback ke localStorage
     const localBranchRaw = localStorage.getItem(`owner_branches_${ownerId}`);
-    let localBranchList = null;
     if (localBranchRaw) {
       try {
         const parsed = JSON.parse(localBranchRaw);
-        if (Array.isArray(parsed) && parsed.length > 0) localBranchList = parsed;
-      } catch {
-        // Abaikan error parse lokal
-      }
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setBranches(parsed);
+        }
+      } catch {}
     }
 
-    try {
-      const { data: dbBranches, error } = await supabase
-        .from('branches')
-        .select('*')
-        .eq('owner_id', ownerId)
-        .order('created_at', { ascending: false });
-
-      if (!error && Array.isArray(dbBranches) && dbBranches.length > 0) {
-        const mapped = dbBranches.map((b) => ({
-          id: b.id,
-          name: b.name || b.nama_cabang || 'Cabang',
-          address: b.address || b.alamat || 'Alamat belum dilengkapi',
-          manager: b.manager || b.pic || 'Belum ditugaskan',
-          status: b.status || 'Tahap Pengembangan',
-        }));
-        setBranches(mapped);
-        localStorage.setItem(`owner_branches_${ownerId}`, JSON.stringify(mapped));
-      } else if (localBranchList) {
-        setBranches(localBranchList);
-      }
-    } catch {
-      if (localBranchList) setBranches(localBranchList);
-    }
-
-    // 2. Muat pengaturan dompet digital dari Supabase jika ada, fallback ke localStorage
     const localEwRaw = localStorage.getItem(`owner_ewallets_${ownerId}`);
     if (localEwRaw) {
       try {
         const parsedEw = JSON.parse(localEwRaw);
-        if (Array.isArray(parsedEw) && parsedEw.length > 0) setEwallets(parsedEw);
-      } catch {
-        // Abaikan error parse lokal
-      }
-    }
-
-    try {
-      const { data: dbEw, error: ewErr } = await supabase
-        .from('digital_wallets')
-        .select('*')
-        .eq('owner_id', ownerId);
-
-      if (!ewErr && Array.isArray(dbEw) && dbEw.length > 0) {
-        setEwallets((prev) =>
-          prev.map((item) => {
-            const match = dbEw.find(
-              (row) => String(row.provider || row.wallet_name || row.id || '').toLowerCase() === item.id
-            );
-            if (!match) return item;
-            return {
-              ...item,
-              accountId: match.account_id ?? item.accountId,
-              connected: Boolean(match.connected ?? item.connected),
-              autoQris: match.auto_qris !== false,
-              autoSettlement: match.auto_settlement !== false,
-            };
-          })
-        );
-      }
-    } catch {
-      // Fallback aman ke state/localStorage
+        if (Array.isArray(parsedEw) && parsedEw.length > 0) {
+          setEwallets(parsedEw);
+        }
+      } catch {}
     }
   };
 
@@ -304,7 +246,7 @@ export default function OwnerDashboardPage() {
       const now = new Date();
       let txQuery = supabase
         .from('transactions')
-        .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
+        .select('total_pay, type, cashier_name, staff_helper, created_at')
         .eq('owner_id', currentOwnerId);
 
       if (activeFilter === 'Minggu') {
@@ -333,7 +275,7 @@ export default function OwnerDashboardPage() {
         txQuery,
         supabase
           .from('transactions')
-          .select('total_amount, total_pay, type, cashier_name, staff_helper, created_at')
+          .select('total_pay, type, cashier_name, staff_helper, created_at')
           .eq('owner_id', currentOwnerId)
           .gte('created_at', startOfCurrentMonth),
         supabase.from('profiles').select('*').eq('owner_id', currentOwnerId),
@@ -349,7 +291,7 @@ export default function OwnerDashboardPage() {
       let countTrx = 0;
 
       (txs || []).forEach((curr) => {
-        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const amount = Number(curr.total_pay ?? 0);
         const type = curr.type || 'Masuk';
         if (type === 'Masuk') {
           totalOmzet += amount;
@@ -380,7 +322,7 @@ export default function OwnerDashboardPage() {
               (t.staff_helper || '').trim().toLowerCase() === sName
             );
           })
-          .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+          .reduce((s, t) => s + Number(t.total_pay ?? 0), 0);
 
         const target = Number(st.target_omzet || 5000000);
         const rate = Number(st.komisi_persen ?? 2);
@@ -438,7 +380,6 @@ export default function OwnerDashboardPage() {
     setActiveToolModal(toolKey);
   };
 
-  // Simpan Pemasukan / Pengeluaran manual dari Owner ke tabel transactions Supabase
   const handleSaveCashflow = async (e) => {
     e.preventDefault();
     const numericAmount = Number(String(cfForm.amount).replace(/[^0-9]/g, ''));
@@ -459,39 +400,26 @@ export default function OwnerDashboardPage() {
       const actorLabel =
         ownerProfile.name && ownerProfile.name !== 'Memuat...' ? ownerProfile.name : 'Owner';
 
-      const payload = {
-        owner_id: ownerId,
-        type: cfForm.type, // 'Masuk' | 'Keluar'
-        category: cfForm.category,
-        total_amount: numericAmount,
-        total_pay: numericAmount,
-        hpp: cfForm.type === 'Keluar' ? (numericHpp > 0 ? numericHpp : numericAmount) : numericHpp,
-        payment_method: cfForm.paymentMethod,
-        cashier_name: actorLabel,
-        actor_name: actorLabel,
-        actor_role: 'OWNER',
-        notes: cfForm.notes?.trim() || `${cfForm.type} Manual (${cfForm.category})`,
-        created_at: isoDate,
-      };
+      const { error } = await supabase.from('transactions').insert([
+        {
+          owner_id: ownerId,
+          type: cfForm.type,
+          subtotal: numericAmount,
+          tax: 0,
+          discount: 0,
+          total_pay: numericAmount,
+          amount_paid: numericAmount,
+          change_amount: 0,
+          payment_method: cfForm.paymentMethod,
+          cashier_name: actorLabel,
+          notes: `[${cfForm.category}] ${cfForm.notes?.trim() || `${cfForm.type} Manual Owner`}${
+            numericHpp > 0 ? ` | HPP/Modal: ${numericHpp}` : ''
+          }`,
+          created_at: isoDate,
+        },
+      ]);
 
-      const { error } = await supabase.from('transactions').insert([payload]);
-      if (error) {
-        const { error: fallbackErr } = await supabase.from('transactions').insert([
-          {
-            owner_id: ownerId,
-            type: cfForm.type,
-            total_amount: numericAmount,
-            total_pay: numericAmount,
-            payment_method: cfForm.paymentMethod,
-            cashier_name: actorLabel,
-            notes: `[${cfForm.category}] ${cfForm.notes?.trim() || `${cfForm.type} Manual Owner`}${
-              numericHpp > 0 ? ` | HPP: ${numericHpp}` : ''
-            }`,
-            created_at: isoDate,
-          },
-        ]);
-        if (fallbackErr) throw fallbackErr;
-      }
+      if (error) throw error;
 
       setCfMessage(
         `Transaksi ${cfForm.type === 'Masuk' ? 'Pemasukan' : 'Pengeluaran'} Rp ${Number(
@@ -512,7 +440,6 @@ export default function OwnerDashboardPage() {
     }
   };
 
-  // Simpan cabang baru (status Tahap Pengembangan) ke Supabase bila tabel branches ada, atau localStorage
   const handleAddBranch = async (e) => {
     e.preventDefault();
     if (!newBranch.name.trim()) {
@@ -532,68 +459,22 @@ export default function OwnerDashboardPage() {
         status: 'Tahap Pengembangan',
       };
 
-      let savedToDb = false;
-      try {
-        const { data: inserted, error } = await supabase
-          .from('branches')
-          .insert([
-            {
-              owner_id: ownerId,
-              name: draftItem.name,
-              address: draftItem.address,
-              manager: draftItem.manager,
-              status: 'Tahap Pengembangan',
-            },
-          ])
-          .select()
-          .maybeSingle();
-
-        if (!error && inserted?.id) {
-          draftItem.id = inserted.id;
-          savedToDb = true;
-        }
-      } catch {
-        savedToDb = false;
-      }
-
       const updated = [draftItem, ...branches];
       setBranches(updated);
       localStorage.setItem(`owner_branches_${ownerId}`, JSON.stringify(updated));
       setNewBranch({ name: '', address: '', manager: '' });
       setBranchNotice(
-        savedToDb
-          ? `Cabang "${draftItem.name}" tersimpan (Tahap Pengembangan).`
-          : `Draf cabang "${draftItem.name}" tersimpan lokal (Tahap Pengembangan).`
+        `Draf cabang "${draftItem.name}" tersimpan lokal (Tahap Pengembangan).`
       );
     } finally {
       setSavingBranch(false);
     }
   };
 
-  // Update & simpan konektivitas Dompet Digital (DANA, GoPay, QRIS - Dalam Proses Pengembangan)
   const persistEwallets = async (nextList) => {
     const ownerId = await getActiveOwnerId();
     setEwallets(nextList);
     localStorage.setItem(`owner_ewallets_${ownerId}`, JSON.stringify(nextList));
-
-    try {
-      for (const ew of nextList) {
-        await supabase.from('digital_wallets').upsert(
-          {
-            owner_id: ownerId,
-            provider: ew.id,
-            account_id: ew.accountId,
-            connected: ew.connected,
-            auto_qris: ew.autoQris,
-            auto_settlement: ew.autoSettlement,
-            status: 'Dalam Proses Pengembangan',
-          },
-          { onConflict: 'owner_id,provider' }
-        );
-      }
-    } catch {
-      // Fallback aman ke state & localStorage jika tabel belum ada
-    }
   };
 
   const handleToggleEwallet = async (id, field) => {
@@ -654,7 +535,9 @@ export default function OwnerDashboardPage() {
               type="button"
               onClick={handleRequestNotificationPermission}
               className={`w-9 h-9 flex items-center justify-center rounded-full transition-colors cursor-pointer relative border-0 ${
-                notificationStatus === 'granted' ? 'bg-emerald-50 text-[#01a684]' : 'bg-white hover:bg-slate-100 text-[#181b2b]'
+                notificationStatus === 'granted'
+                  ? 'bg-emerald-50 text-[#01a684]'
+                  : 'bg-white hover:bg-slate-100 text-[#181b2b]'
               }`}
               title="Aktifkan Notifikasi Perangkat"
             >
@@ -760,7 +643,6 @@ export default function OwnerDashboardPage() {
             </div>
           </div>
 
-          {/* CARD ESTIMASI PENGELUARAN BULANAN */}
           <div
             onClick={() => navigate('/owner/estimasi-pengeluaran')}
             className="bg-white/85 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-5 border border-white/90 shadow-xs cursor-pointer hover:border-[#01a684] transition-all flex flex-col gap-3"
@@ -961,7 +843,6 @@ export default function OwnerDashboardPage() {
         </div>
       </main>
 
-      {/* DRAWER MENU GARIS 3 DI HEADER KIRI ATAS */}
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex">
           <div className="w-80 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col justify-between p-4 overflow-y-auto text-xs">
@@ -1075,7 +956,6 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 1: PEMASUKAN / PENGELUARAN */}
       {activeToolModal === 'cashflow' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
@@ -1237,7 +1117,6 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 2: INFORMASI CABANG (TAHAP PENGEMBANGAN) */}
       {activeToolModal === 'branches' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
@@ -1340,7 +1219,6 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 3: DOMPET DIGITAL (DANA, GOPAY, QRIS - DALAM PROSES PENGEMBANGAN) */}
       {activeToolModal === 'ewallet' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
@@ -1435,7 +1313,6 @@ export default function OwnerDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 4: TENTANG */}
       {activeToolModal === 'about' && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">

@@ -15,7 +15,6 @@ import {
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
-// Memformat angka apa pun (contoh: 1000590 atau "1.000.590") menjadi "1.000.590"
 const formatDotsNumber = (val) => {
   if (val === undefined || val === null || val === '') return '';
   const digitsOnly = String(val).replace(/\D/g, '');
@@ -99,7 +98,11 @@ export default function OwnerEstimasiPengeluaran() {
         const [{ data: staffData }, { data: txData }, { data: payoutData }, { data: estData }] =
           await Promise.all([
             supabase.from('profiles').select('*').eq('owner_id', ownerId),
-            supabase.from('transactions').select('*').eq('owner_id', ownerId).gte('created_at', firstDay),
+            supabase
+              .from('transactions')
+              .select('id, total_pay, type, cashier_name, staff_helper, notes, created_at')
+              .eq('owner_id', ownerId)
+              .gte('created_at', firstDay),
             supabase.from('commission_payouts').select('*').eq('owner_id', ownerId),
             supabase.from('monthly_expense_estimates').select('*').eq('owner_id', ownerId).maybeSingle(),
           ]);
@@ -111,7 +114,7 @@ export default function OwnerEstimasiPengeluaran() {
         });
 
         const totalRevenue = validSales.reduce(
-          (sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0),
+          (sum, t) => sum + Number(t.total_pay ?? 0),
           0
         );
         setOmzetBulanIni(totalRevenue);
@@ -139,7 +142,7 @@ export default function OwnerEstimasiPengeluaran() {
               }
               return (sName && cName === sName) || (sName && helperName === sName);
             })
-            .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+            .reduce((s, t) => s + Number(t.total_pay ?? 0), 0);
 
           const berhakKomisi = st.berhak_komisi !== false;
           const target = Number(st.target_omzet || 200000);
@@ -166,7 +169,7 @@ export default function OwnerEstimasiPengeluaran() {
               const notes = (t.notes || '').toLowerCase();
               return notes.includes('komisi') && sName && notes.includes(sName);
             })
-            .reduce((sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+            .reduce((sum, t) => sum + Number(t.total_pay ?? 0), 0);
 
           const sisaKomisi = Math.max(0, grossKomisi - (paidFromPayouts + paidFromTx));
           sumRemainingKomisi += sisaKomisi;
@@ -243,7 +246,6 @@ export default function OwnerEstimasiPengeluaran() {
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased">
-      {/* HEADER */}
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10">
         <div className="h-12 lg:h-16 flex items-center justify-between max-w-5xl mx-auto">
           <button
@@ -260,7 +262,6 @@ export default function OwnerEstimasiPengeluaran() {
         </div>
       </header>
 
-      {/* MAIN */}
       <main className="p-3 lg:p-8 max-w-5xl mx-auto flex flex-col gap-4 lg:gap-6">
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-rose-900/80 text-white rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-3">
           <span className="text-[10px] lg:text-xs font-bold text-rose-300 uppercase tracking-widest flex items-center gap-1.5">
@@ -299,7 +300,6 @@ export default function OwnerEstimasiPengeluaran() {
           </div>
         </div>
 
-        {/* SECTION 1: GAJI & SISA KOMISI TIM */}
         <section className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs space-y-3">
           <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
             <div className="flex items-center gap-2">
@@ -354,7 +354,6 @@ export default function OwnerEstimasiPengeluaran() {
           )}
         </section>
 
-        {/* SECTION 2: INPUT BIAYA LISTRIK, MAINTENANCE & OPERASIONAL LAINNYA */}
         <form
           onSubmit={handleSaveEstimate}
           className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs space-y-4"

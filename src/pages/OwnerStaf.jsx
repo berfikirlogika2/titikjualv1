@@ -69,9 +69,7 @@ const saveLocalStaffOverride = (staffKey, data) => {
     const current = getLocalStaffOverrides();
     current[String(staffKey)] = { ...(current[String(staffKey)] || {}), ...data };
     localStorage.setItem('owner_staff_commission_overrides', JSON.stringify(current));
-  } catch {
-    // abaikan error storage
-  }
+  } catch {}
 };
 
 const parseCommissionMeta = (staff) => {
@@ -140,7 +138,6 @@ export default function OwnerStaf() {
   const formTopRef = useRef(null);
   const saveActionRef = useRef(null);
 
-  // Skema Gaji Pokok & Komisi (tanpa tunjangan / uang makan)
   const [formName, setFormName] = useState('');
   const [formRole, setFormRole] = useState('kasir');
   const [formGajiPokok, setFormGajiPokok] = useState('3.000.000');
@@ -150,7 +147,6 @@ export default function OwnerStaf() {
   const [formKomisiPersen, setFormKomisiPersen] = useState('2');
   const [formWajibCapaiTarget, setFormWajibCapaiTarget] = useState(true);
 
-  // Biodata Lengkap Karyawan
   const [formPosisi, setFormPosisi] = useState('Kasir / Barista');
   const [formPunyaAkun, setFormPunyaAkun] = useState(true);
   const [formNikKtp, setFormNikKtp] = useState('');
@@ -159,13 +155,11 @@ export default function OwnerStaf() {
   const [formAlamat, setFormAlamat] = useState('');
   const [formKontakDarurat, setFormKontakDarurat] = useState('');
 
-  // Modal Bayar Komisi
   const [payModalData, setPayModalData] = useState(null);
   const [payAmountInput, setPayAmountInput] = useState('');
   const [payNotesInput, setPayNotesInput] = useState('');
   const [isPaying, setIsPaying] = useState(false);
 
-  // Modal Detail Transaksi & Komisi Staf
   const [detailStaff, setDetailStaff] = useState(null);
 
   const scrollToFormArea = (target = 'top') => {
@@ -229,7 +223,7 @@ export default function OwnerStaf() {
           .order('created_at', { ascending: true }),
         supabase
           .from('transactions')
-          .select('*')
+          .select('id, total_pay, type, cashier_name, staff_helper, notes, created_at')
           .eq('owner_id', currentOwnerId)
           .gte('created_at', firstDayOfMonth),
         supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
@@ -278,7 +272,7 @@ export default function OwnerStaf() {
     });
 
     const achievedRevenue = matchedPeriodTx.reduce(
-      (sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0),
+      (sum, t) => sum + Number(t.total_pay ?? 0),
       0
     );
 
@@ -310,15 +304,12 @@ export default function OwnerStaf() {
         const tipe = (t.type || '').toLowerCase();
         if (tipe !== 'keluar' && tipe !== 'pengeluaran') return false;
         const notes = (t.notes || '').toLowerCase();
-        const category = (t.category || t.kategori || '').toLowerCase();
-        const isCommissionNote = notes.includes('komisi') || category.includes('komisi');
-        return isCommissionNote && staffName && notes.includes(staffName);
+        return notes.includes('komisi') && staffName && notes.includes(staffName);
       })
-      .reduce((sum, t) => sum + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+      .reduce((sum, t) => sum + Number(t.total_pay ?? 0), 0);
 
     const totalPaidCommission = paidFromPayouts + paidFromExpenseTx;
     const remainingCommission = Math.max(0, grossCommission - totalPaidCommission);
-
     const baseSalary = Number(staff.gaji_pokok || 0);
 
     const periodLabelMap = {
@@ -358,7 +349,6 @@ export default function OwnerStaf() {
     setFormTargetOmzet('200.000');
     setFormKomisiPersen('2');
     setFormWajibCapaiTarget(true);
-
     setFormPosisi('Kasir / Barista');
     setFormPunyaAkun(true);
     setFormNikKtp('');
@@ -380,7 +370,6 @@ export default function OwnerStaf() {
     setFormTargetOmzet(formatRupiah(meta.targetOmzet || 200000));
     setFormKomisiPersen(String(meta.komisiPersen ?? 2));
     setFormWajibCapaiTarget(meta.wajibCapaiTarget);
-
     setFormPosisi(staff.posisi_kerja || (staff.role || 'kasir').toUpperCase());
     setFormPunyaAkun(staff.punya_akun_app !== false && staff.role !== 'non_akun');
     setFormNikKtp(staff.nik_ktp || '');
@@ -541,25 +530,19 @@ export default function OwnerStaf() {
           owner_id: ownerId,
           cashier_name: staffName,
           type: 'Keluar',
-          payment_method: 'Transfer',
-          total_amount: amountToPay,
+          subtotal: amountToPay,
+          tax: 0,
+          discount: 0,
           total_pay: amountToPay,
+          amount_paid: amountToPay,
+          change_amount: 0,
+          payment_method: 'Transfer',
           notes: `Komisi ${staffRole} - ${staffName}: ${payNotesInput.trim() || 'Dibayarkan'}`,
           created_at: nowIso,
         },
       ]);
 
-      if (txErr) {
-        await supabase.from('transactions').insert([
-          {
-            owner_id: ownerId,
-            type: 'Keluar',
-            total_amount: amountToPay,
-            total_pay: amountToPay,
-            created_at: nowIso,
-          },
-        ]);
-      }
+      if (txErr) throw txErr;
 
       alert(
         `Komisi Rp ${formatRupiah(
@@ -701,7 +684,6 @@ export default function OwnerStaf() {
                       </div>
                     </div>
 
-                    {/* BIODATA RINGKAS KARYAWAN */}
                     {(staff.nik_ktp || staff.no_wa || staff.alamat_rumah || staff.kontak_darurat) && (
                       <div className="mt-3 bg-[#F9FAFB] rounded-xl p-2.5 border border-gray-100 space-y-1 text-[11px] text-gray-600">
                         {staff.posisi_kerja && (
@@ -742,7 +724,6 @@ export default function OwnerStaf() {
                       </div>
                     )}
 
-                    {/* CAPAIAN TRANSAKSI STAF & PERSENTASE TARGET */}
                     <div className="mt-3 bg-[#F7F8FA] rounded-xl p-3 border border-gray-100 space-y-2">
                       <div className="flex justify-between items-center text-[11px]">
                         <span className="text-gray-500 font-medium">
@@ -809,7 +790,6 @@ export default function OwnerStaf() {
                     </div>
                   </div>
 
-                  {/* SALDO KOMISI TERAKUMULASI & TOMBOL BAYAR / DETAIL */}
                   <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-bold uppercase text-gray-400 block">
@@ -851,7 +831,6 @@ export default function OwnerStaf() {
         )}
       </main>
 
-      {/* MODAL TAMBAH / EDIT STAF, GAJI POKOK, KOMISI & BIODATA */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pb-44 overflow-y-auto">
           <div
@@ -1010,7 +989,6 @@ export default function OwnerStaf() {
                 )}
               </div>
 
-              {/* BLOK BIODATA LENGKAP KARYAWAN */}
               <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2.5">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-600 block">
                   Biodata Lengkap Karyawan
@@ -1122,7 +1100,6 @@ export default function OwnerStaf() {
         </div>
       )}
 
-      {/* MODAL BAYAR KOMISI STAF */}
       {payModalData && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pb-44">
           <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
@@ -1195,7 +1172,6 @@ export default function OwnerStaf() {
         </div>
       )}
 
-      {/* MODAL DETAIL TRANSAKSI & KOMISI STAF */}
       {detailStaff && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pb-44">
           <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3 max-h-[85vh] flex flex-col">
@@ -1246,9 +1222,7 @@ export default function OwnerStaf() {
                     className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 flex justify-between items-center text-xs"
                   >
                     <div>
-                      <span className="font-bold text-gray-800 block">
-                        {t.invoice_no || t.transaction_code || `TRX-${idx + 1}`}
-                      </span>
+                      <span className="font-bold text-gray-800 block">TRX-{idx + 1}</span>
                       <span className="text-[10px] text-gray-500">
                         {new Date(t.created_at).toLocaleDateString('id-ID', {
                           day: '2-digit',
@@ -1259,7 +1233,7 @@ export default function OwnerStaf() {
                       </span>
                     </div>
                     <span className="font-bold text-[#01A684]">
-                      Rp {formatRupiah(t.total_amount ?? t.total_pay ?? 0)}
+                      Rp {formatRupiah(t.total_pay ?? 0)}
                     </span>
                   </div>
                 ))
