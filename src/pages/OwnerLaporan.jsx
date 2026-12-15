@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -154,6 +155,7 @@ export default function OwnerLaporan() {
   const [reportData, setReportData] = useState({
     omzet: '0',
     hpp: '0',
+    komisiDibayar: '0',
     labaBersih: '0',
     marginPct: 0,
     bank: '0',
@@ -243,11 +245,13 @@ export default function OwnerLaporan() {
           txQuery = txQuery.lte('created_at', `${endDate}T23:59:59`);
         }
 
-        const [{ data: txs }, { data: prodData }, { data: bahanData }] = await Promise.all([
-          txQuery,
-          supabase.from('products').select('*').eq('owner_id', currentOwnerId),
-          supabase.from('ingredients').select('*').eq('owner_id', currentOwnerId),
-        ]);
+        const [{ data: txs }, { data: prodData }, { data: bahanData }, { data: payoutRows }] =
+          await Promise.all([
+            txQuery,
+            supabase.from('products').select('*').eq('owner_id', currentOwnerId),
+            supabase.from('ingredients').select('*').eq('owner_id', currentOwnerId),
+            supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
+          ]);
 
         const txData = txs || [];
 
@@ -322,6 +326,8 @@ export default function OwnerLaporan() {
 
         let totalOmzet = 0;
         let totalHppProdukTerjual = 0;
+        let totalKomisiTx = 0;
+        let totalPengeluaranLain = 0;
         let totalBank = 0;
         let totalCash = 0;
         const staffTransactions = [];
@@ -355,6 +361,8 @@ export default function OwnerLaporan() {
           const rawType = String(tx.type || 'Masuk').toLowerCase();
           const isKeluar =
             rawType === 'keluar' || rawType === 'pengeluaran' || rawType === 'expense';
+          const notesLower = String(tx.notes || '').toLowerCase();
+          const isCommissionTx = isKeluar && notesLower.includes('komisi');
 
           const parsedDate = tx?.created_at ? new Date(tx.created_at) : now;
           const txDateObj = Number.isNaN(parsedDate.getTime()) ? now : parsedDate;
@@ -362,14 +370,14 @@ export default function OwnerLaporan() {
           const slotIdx = slotIndexByKey.get(bKey);
 
           const hppProdukTx = !isKeluar ? Math.round(calcSoldItemsHpp(tx)) : 0;
-          const hppKeluarTx = isKeluar ? Math.round(calcSoldItemsHpp(tx) || amount) : 0;
+          const keluarChartVal = isKeluar ? Math.round(amount) : 0;
 
           if (slotIdx !== undefined) {
             if (!isKeluar) {
               slots[slotIdx].masuk += amount;
               slots[slotIdx].keluar += hppProdukTx;
             } else {
-              slots[slotIdx].keluar += hppKeluarTx;
+              slots[slotIdx].keluar += keluarChartVal;
             }
           }
 
@@ -394,9 +402,17 @@ export default function OwnerLaporan() {
                 isLoss: false,
               });
             } else {
+              if (isCommissionTx) {
+                totalKomisiTx += amount;
+              } else {
+                totalPengeluaranLain += amount;
+              }
+
               staffTransactions.push({
-                title: `Transaksi Keluar (${tx.cashier_name || 'Kasir'})`,
-                desc: `${tx.notes || 'Pengeluaran / Beban Operasional'}`,
+                title: isCommissionTx
+                  ? `Pembayaran Komisi (${tx.cashier_name || 'Staf'})`
+                  : `Transaksi Keluar (${tx.cashier_name || 'Kasir'})`,
+                desc: `${tx.notes || (isCommissionTx ? 'Komisi Staf Terbayar' : 'Pengeluaran / Beban Operasional')}`,
                 amount: `- Rp ${amount.toLocaleString('id-ID')}`,
                 isLoss: true,
               });
@@ -404,7 +420,15 @@ export default function OwnerLaporan() {
           }
         });
 
-        const labaBersih = totalOmzet - totalHppProdukTerjual;
+        const komisiPayoutFiltered = (payoutRows || [])
+          .filter((p) => {
+            const pDate = p?.paid_at ? new Date(p.paid_at) : now;
+            return isInsideActiveFilter(pDate);
+          })
+          .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+        const totalKomisiDibayar = Math.max(totalKomisiTx, komisiPayoutFiltered);
+        const labaBersih = totalOmzet - totalHppProdukTerjual - totalKomisiDibayar - totalPengeluaranLain;
         const marginPct = totalOmzet > 0 ? Math.round((labaBersih / totalOmzet) * 100) : 0;
 
         let asetProdukJadi = 0;
@@ -437,6 +461,7 @@ export default function OwnerLaporan() {
         setReportData({
           omzet: totalOmzet.toLocaleString('id-ID'),
           hpp: totalHppProdukTerjual.toLocaleString('id-ID'),
+          komisiDibayar: totalKomisiDibayar.toLocaleString('id-ID'),
           labaBersih: labaBersih.toLocaleString('id-ID'),
           marginPct,
           bank: totalBank.toLocaleString('id-ID'),
@@ -447,14 +472,21 @@ export default function OwnerLaporan() {
           ownerTx: [
             {
               title: 'Laba / Untung Bersih',
-              desc: 'Omzet kotor dikurangi total HPP produk terjual',
-              amount: `+ Rp ${labaBersih.toLocaleString('id-ID')}`,
+              desc: 'Omzet dikurangi HPP produk terjual, komisi staf & pengeluaran keluar',
+              amount: `${labaBersih < 0 ? '-' : '+'} Rp ${Math.abs(labaBersih).toLocaleString('id-ID')}`,
+              isLoss: labaBersih < 0,
+            },
+            {
+              title: 'Komisi Staf Dibayarkan',
+              desc: 'Akumulasi pembayaran komisi yang tercatat pada periode ini',
+              amount: `- Rp ${totalKomisiDibayar.toLocaleString('id-ID')}`,
+              isLoss: totalKomisiDibayar > 0,
             },
             {
               title: 'Total Modal HPP Produk Terjual',
               desc: 'Akumulasi HPP dari seluruh produk yang sudah terjual',
               amount: `- Rp ${totalHppProdukTerjual.toLocaleString('id-ID')}`,
-              isLoss: true,
+              isLoss: totalHppProdukTerjual > 0,
             },
           ],
           staffTx:
@@ -479,10 +511,10 @@ export default function OwnerLaporan() {
 
   const chartPeriodCaption =
     chartGranularity === 'Tahunan'
-      ? 'Rentang 10 tahun terakhir • Pemasukan vs HPP produk terjual'
+      ? 'Rentang 10 tahun terakhir • Pemasukan vs HPP & Pengeluaran Keluar'
       : chartGranularity === 'Bulanan'
-      ? 'Rentang 12 bulan terakhir • Pemasukan vs HPP produk terjual'
-      : 'Rentang 30 hari penuh • Pemasukan vs HPP produk terjual';
+      ? 'Rentang 12 bulan terakhir • Pemasukan vs HPP & Pengeluaran Keluar'
+      : 'Rentang 30 hari penuh • Pemasukan vs HPP & Pengeluaran Keluar';
 
   const handleDownloadConfirm = () => {
     setIsDownloadOpen(false);
@@ -490,7 +522,7 @@ export default function OwnerLaporan() {
     setTimeout(() => {
       setIsDownloading(false);
       alert(
-        `Laporan detail (Omzet, HPP Produk Terjual, Laba Bersih, Aset) berhasil diunduh dalam format ${downloadFormat.toUpperCase()}!`
+        `Laporan detail (Omzet, HPP Produk Terjual, Komisi Dibayarkan, Laba Bersih, Aset) berhasil diunduh dalam format ${downloadFormat.toUpperCase()}!`
       );
     }, 1000);
   };
@@ -577,18 +609,28 @@ export default function OwnerLaporan() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 relative z-10">
+            <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-white/10 relative z-10">
               <div>
                 <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
-                  Total Modal HPP (Produk Terjual)
+                  Total Modal HPP
                 </span>
-                <span className="text-sm font-bold text-rose-300">- Rp {reportData.hpp}</span>
+                <span className="text-xs lg:text-sm font-bold text-rose-300">- Rp {reportData.hpp}</span>
               </div>
               <div>
                 <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
-                  Laba / Untung Bersih
+                  Komisi Dibayar
                 </span>
-                <span className="text-sm font-bold text-emerald-300">+ Rp {reportData.labaBersih}</span>
+                <span className="text-xs lg:text-sm font-bold text-amber-300">
+                  - Rp {reportData.komisiDibayar}
+                </span>
+              </div>
+              <div>
+                <span className="text-[9px] text-slate-400 font-bold uppercase block mb-0.5">
+                  Laba Bersih
+                </span>
+                <span className="text-xs lg:text-sm font-bold text-emerald-300">
+                  + Rp {reportData.labaBersih}
+                </span>
               </div>
             </div>
           </div>
@@ -630,7 +672,7 @@ export default function OwnerLaporan() {
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#01A684] inline-block" /> Transaksi Masuk
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-rose-400 inline-block" /> HPP Produk Terjual
+                <span className="w-2.5 h-2.5 rounded-xs bg-rose-400 inline-block" /> HPP &amp; Pengeluaran Keluar
               </span>
             </div>
 
@@ -655,7 +697,7 @@ export default function OwnerLaporan() {
                       className="flex-1 min-w-[10px] flex flex-col items-center gap-1 h-full justify-end group"
                       title={`${pt.label} • Masuk: Rp ${Number(pt.masuk || 0).toLocaleString(
                         'id-ID'
-                      )} • HPP Terjual: Rp ${Number(pt.keluar || 0).toLocaleString('id-ID')}`}
+                      )} • HPP & Keluar: Rp ${Number(pt.keluar || 0).toLocaleString('id-ID')}`}
                     >
                       <div className="w-full h-28 flex items-end justify-center gap-[2px] border-b border-slate-100">
                         <div

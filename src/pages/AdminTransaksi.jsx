@@ -5,49 +5,66 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Search,
-  ShieldAlert,
   Lock,
   ReceiptText,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import AdminBottomNav from './AdminBottomNav';
 
-// Hasilkan kode unik deterministik agar pengeluaran sensitif Owner (gaji/komisi) tidak terbaca detailnya oleh Admin
-const maskSensitiveOwnerExpense = (tx) => {
-  const tipe = (tx.type || 'Masuk').toLowerCase();
-  if (tipe !== 'keluar' && tipe !== 'pengeluaran') {
-    return { isMasked: false, title: tx.notes || tx.invoice_no || 'Transaksi Masuk', badge: null };
-  }
+const isOutflowType = (typeVal) => {
+  const tipe = String(typeVal || 'Masuk').toLowerCase();
+  return tipe === 'keluar' || tipe === 'pengeluaran' || tipe === 'expense';
+};
 
-  const rawNotes = (tx.notes || '').toLowerCase();
-  const rawCategory = (tx.category || tx.kategori || '').toLowerCase();
-  const isSensitiveOwnerOutflow =
-    rawNotes.includes('gaji') ||
-    rawNotes.includes('komisi') ||
-    rawNotes.includes('insentif') ||
-    rawNotes.includes('bonus') ||
-    rawCategory.includes('gaji') ||
-    rawCategory.includes('komisi');
+const SENSITIVE_KEYWORDS = [
+  'gaji',
+  'komisi',
+  'insentif',
+  'bonus',
+  'prive',
+  'kasbon',
+  'thr',
+  'tunjangan',
+];
 
-  if (!isSensitiveOwnerOutflow) {
-    return {
-      isMasked: false,
-      title: tx.notes || tx.invoice_no || 'Pengeluaran Operasional',
-      badge: null,
-    };
-  }
-
-  const seed = String(tx.id || tx.created_at || '9999');
+const generateSecretCode = (tx) => {
+  const seed = String(tx.id || tx.invoice_no || tx.created_at || '9999');
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
     hash = (hash * 31 + seed.charCodeAt(i)) % 900000;
   }
-  const uniqueCode = `OWN-SEC-${String(100000 + hash).slice(0, 6)}`;
+  return `KODE-${String(100000 + hash).slice(0, 6)}`;
+};
 
+// Ganti keterangan otomatis menjadi kode rahasia bila transaksi keluar mengandung kata sensitif
+const sanitizeTxForAdmin = (tx) => {
+  if (!isOutflowType(tx.type)) {
+    return {
+      isSecret: false,
+      title: tx.notes || tx.invoice_no || 'Transaksi Masuk',
+      secretCode: null,
+    };
+  }
+
+  const rawNotes = String(tx.notes || '').toLowerCase();
+  const rawCategory = String(tx.category || tx.kategori || '').toLowerCase();
+  const isSensitive = SENSITIVE_KEYWORDS.some(
+    (kw) => rawNotes.includes(kw) || rawCategory.includes(kw)
+  );
+
+  if (!isSensitive) {
+    return {
+      isSecret: false,
+      title: tx.notes || tx.invoice_no || 'Pengeluaran Operasional',
+      secretCode: null,
+    };
+  }
+
+  const code = generateSecretCode(tx);
   return {
-    isMasked: true,
-    title: `Kode Otorisasi Owner #${uniqueCode}`,
-    badge: uniqueCode,
+    isSecret: true,
+    title: code,
+    secretCode: code,
   };
 };
 
@@ -94,16 +111,52 @@ export default function AdminTransaksi() {
       setLoading(true);
       try {
         const ownerId = await getActiveOwnerId();
-        const [{ data: txData }, { data: profData }] = await Promise.all([
+        const [{ data: txData }, { data: payoutData }, { data: profData }] = await Promise.all([
           supabase
             .from('transactions')
             .select('*')
             .eq('owner_id', ownerId)
             .order('created_at', { ascending: false }),
+          supabase.from('commission_payouts').select('*').eq('owner_id', ownerId),
           supabase.from('profiles').select('id, full_name, username, role').eq('owner_id', ownerId),
         ]);
 
-        setTransactions(txData || []);
+        const baseTxs = txData || [];
+        const existingCommissionTotal = baseTxs
+          .filter(
+            (t) =>
+              isOutflowType(t.type) &&
+              String(t.notes || '').toLowerCase().includes('komisi')
+          )
+          .reduce((sum, t) => sum + Number(t.total_pay ?? t.total_amount ?? 0), 0);
+
+        const payoutsList = payoutData || [];
+        const payoutsTotal = payoutsList.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+        const missingPayoutDiff = Math.max(0, payoutsTotal - existingCommissionTotal);
+
+        const mergedTxs =
+          missingPayoutDiff > 0
+            ? [
+                {
+                  id: `payout-sync-${ownerId}`,
+                  invoice_no: 'KMS-SYNC',
+                  type: 'Keluar',
+                  total_pay: missingPayoutDiff,
+                  cashier_name: 'Owner',
+                  payment_method: 'Transfer',
+                  notes: '[Komisi] Pembayaran komisi staf',
+                  created_at:
+                    payoutsList[0]?.paid_at || new Date().toISOString(),
+                },
+                ...baseTxs,
+              ]
+            : baseTxs;
+
+        mergedTxs.sort(
+          (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+        );
+
+        setTransactions(mergedTxs);
         setProfiles(profData || []);
       } catch (err) {
         console.error('Gagal memuat transaksi per role:', err.message);
@@ -115,57 +168,62 @@ export default function AdminTransaksi() {
     loadData();
   }, []);
 
-  const resolveTxRole = (tx) => {
-    const masked = maskSensitiveOwnerExpense(tx);
-    if (masked.isMasked) return 'OWNER';
+  const resolveTxRole = (tx, info) => {
+    if (info.isSecret) return 'OWNER';
 
-    const actorName = (tx.cashier_name || '').trim().toLowerCase();
+    const actorName = String(tx.cashier_name || '').trim().toLowerCase();
     const matchedProfile = profiles.find((p) => {
-      const pName = (p.full_name || p.username || '').trim().toLowerCase();
+      const pName = String(p.full_name || p.username || '').trim().toLowerCase();
       return pName && pName === actorName;
     });
 
     if (matchedProfile?.role) {
-      return matchedProfile.role.toUpperCase();
+      return String(matchedProfile.role).toUpperCase();
     }
 
-    const tipe = (tx.type || 'Masuk').toLowerCase();
-    if (tipe === 'keluar' || tipe === 'pengeluaran') return 'OWNER';
+    if (isOutflowType(tx.type)) return 'OWNER';
     return 'KASIR';
   };
 
   const enrichedTx = transactions.map((tx) => {
-    const actorRole = resolveTxRole(tx);
-    const maskInfo = maskSensitiveOwnerExpense(tx);
+    const info = sanitizeTxForAdmin(tx);
+    const actorRole = resolveTxRole(tx, info);
     return {
       ...tx,
       actorRole,
-      maskInfo,
+      info,
     };
   });
 
   const filteredTx = enrichedTx.filter((tx) => {
     if (roleFilter !== 'SEMUA' && tx.actorRole !== roleFilter) return false;
-    const isOut = (tx.type || 'Masuk').toLowerCase() === 'keluar';
+    const isOut = isOutflowType(tx.type);
     if (typeFilter === 'MASUK' && isOut) return false;
     if (typeFilter === 'KELUAR' && !isOut) return false;
 
     if (searchQuery.trim() !== '') {
       const q = searchQuery.toLowerCase();
-      const actor = tx.maskInfo.isMasked ? 'owner' : (tx.cashier_name || '').toLowerCase();
-      const title = tx.maskInfo.title.toLowerCase();
-      return actor.includes(q) || title.includes(q);
+      if (tx.info.isSecret) {
+        return (
+          String(tx.info.secretCode || '').toLowerCase().includes(q) ||
+          'owner'.includes(q)
+        );
+      }
+      const actor = String(tx.cashier_name || '').toLowerCase();
+      const title = String(tx.info.title || '').toLowerCase();
+      const invoice = String(tx.invoice_no || '').toLowerCase();
+      return actor.includes(q) || title.includes(q) || invoice.includes(q);
     }
     return true;
   });
 
   const totalMasuk = filteredTx
-    .filter((t) => (t.type || 'Masuk').toLowerCase() !== 'keluar')
-    .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+    .filter((t) => !isOutflowType(t.type))
+    .reduce((s, t) => s + Number(t.total_pay ?? t.total_amount ?? 0), 0);
 
   const totalKeluar = filteredTx
-    .filter((t) => (t.type || 'Masuk').toLowerCase() === 'keluar')
-    .reduce((s, t) => s + Number(t.total_amount ?? t.total_pay ?? 0), 0);
+    .filter((t) => isOutflowType(t.type))
+    .reduce((s, t) => s + Number(t.total_pay ?? t.total_amount ?? 0), 0);
 
   const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
@@ -193,12 +251,8 @@ export default function AdminTransaksi() {
             <ReceiptText size={13} /> PENGAWASAN ARUS KAS &amp; ROLE
           </span>
           <h2 className="text-base lg:text-xl font-black">Monitor Transaksi Masuk &amp; Keluar</h2>
-          <p className="text-xs text-slate-300">
-            Filter transaksi berdasarkan role pelaku. Pengeluaran internal khusus Owner ditampilkan dalam kode unik terenkripsi.
-          </p>
         </div>
 
-        {/* FILTER ROLE & TIPE TRANSAKSI */}
         <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs space-y-3">
           <div className="flex flex-wrap gap-1.5">
             {['SEMUA', 'KASIR', 'ADMIN', 'OWNER'].map((r) => (
@@ -239,25 +293,24 @@ export default function AdminTransaksi() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama kasir, invoice, atau kode unik..."
+                placeholder="Cari nama kasir, invoice, atau kode rahasia..."
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-8 pr-3 py-2 text-xs outline-none focus:border-[#01A684]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-            <div className="bg-emerald-50/70 rounded-xl p-3 border border-emerald-100">
-              <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Pemasukan Filter</span>
-              <strong className="text-sm font-black text-[#01A684]">Rp {formatRp(totalMasuk)}</strong>
+            <div className="bg-emerald-50/75 rounded-xl p-3 border border-emerald-200/70">
+              <span className="text-[10px] font-bold uppercase text-[#01a684] block">Total Pemasukan Filter</span>
+              <strong className="text-sm font-black text-[#181b2b]">Rp {formatRp(totalMasuk)}</strong>
             </div>
-            <div className="bg-rose-50/70 rounded-xl p-3 border border-rose-100">
-              <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Pengeluaran Filter</span>
-              <strong className="text-sm font-black text-rose-600">Rp {formatRp(totalKeluar)}</strong>
+            <div className="bg-amber-50/75 rounded-xl p-3 border border-amber-200/80">
+              <span className="text-[10px] font-bold uppercase text-amber-800 block">Total Pengeluaran Filter</span>
+              <strong className="text-sm font-black text-[#181b2b]">Rp {formatRp(totalKeluar)}</strong>
             </div>
           </div>
         </div>
 
-        {/* DAFTAR TRANSAKSI */}
         <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs space-y-2.5">
           {loading ? (
             <p className="text-xs text-gray-400 text-center py-8">Memuat data transaksi...</p>
@@ -265,8 +318,8 @@ export default function AdminTransaksi() {
             <p className="text-xs text-gray-400 text-center py-8">Tidak ada transaksi sesuai filter.</p>
           ) : (
             filteredTx.map((tx, idx) => {
-              const isOut = (tx.type || 'Masuk').toLowerCase() === 'keluar';
-              const amount = Number(tx.total_amount ?? tx.total_pay ?? 0);
+              const isOut = isOutflowType(tx.type);
+              const amount = Number(tx.total_pay ?? tx.total_amount ?? 0);
 
               return (
                 <div
@@ -276,14 +329,14 @@ export default function AdminTransaksi() {
                   <div className="flex items-start gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        tx.maskInfo.isMasked
+                        tx.info.isSecret
                           ? 'bg-slate-200 text-slate-700'
                           : isOut
-                          ? 'bg-rose-100 text-rose-600'
-                          : 'bg-emerald-100 text-[#01A684]'
+                          ? 'bg-amber-100 text-amber-700'
+                          : 'bg-emerald-100 text-[#01a684]'
                       }`}
                     >
-                      {tx.maskInfo.isMasked ? (
+                      {tx.info.isSecret ? (
                         <Lock size={16} />
                       ) : isOut ? (
                         <ArrowUpRight size={16} />
@@ -294,8 +347,12 @@ export default function AdminTransaksi() {
 
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-[#181b2b] truncate">
-                          {tx.maskInfo.title}
+                        <span
+                          className={`text-xs font-bold text-[#181b2b] truncate ${
+                            tx.info.isSecret ? 'font-mono tracking-wider' : ''
+                          }`}
+                        >
+                          {tx.info.title}
                         </span>
                         <span
                           className={`text-[9px] font-extrabold px-2 py-0.5 rounded ${
@@ -303,25 +360,19 @@ export default function AdminTransaksi() {
                               ? 'bg-slate-200 text-slate-700'
                               : tx.actorRole === 'ADMIN'
                               ? 'bg-indigo-100 text-indigo-700'
-                              : 'bg-emerald-100 text-[#01A684]'
+                              : 'bg-emerald-100 text-[#01a684]'
                           }`}
                         >
                           {tx.actorRole}
                         </span>
                       </div>
 
-                      <p className="text-[11px] text-gray-500 mt-0.5">
-                        {tx.maskInfo.isMasked ? (
-                          <span className="inline-flex items-center gap-1 text-slate-500 font-mono">
-                            <ShieldAlert size={11} /> Transaksi Privat Owner ({tx.maskInfo.badge})
-                          </span>
-                        ) : (
-                          <>
-                            Pelaku: <strong>{tx.cashier_name || 'Kasir'}</strong> •{' '}
-                            {tx.payment_method || 'Cash'}
-                          </>
-                        )}
-                      </p>
+                      {!tx.info.isSecret && (
+                        <p className="text-[11px] text-gray-500 mt-0.5">
+                          Pelaku: <strong>{tx.cashier_name || 'Kasir'}</strong> •{' '}
+                          {tx.payment_method || 'Cash'}
+                        </p>
+                      )}
 
                       <span className="text-[10px] text-gray-400 block mt-0.5">
                         {tx.created_at
@@ -340,7 +391,7 @@ export default function AdminTransaksi() {
                   <div className="text-right shrink-0">
                     <span
                       className={`text-sm font-black ${
-                        isOut ? 'text-rose-600' : 'text-[#01A684]'
+                        isOut ? 'text-amber-800' : 'text-[#01a684]'
                       }`}
                     >
                       {isOut ? '- ' : '+ '}Rp {formatRp(amount)}

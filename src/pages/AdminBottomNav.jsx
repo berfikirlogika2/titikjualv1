@@ -8,6 +8,7 @@ import {
   Boxes,
   Package,
   Settings,
+  UserCog,
   Store,
   LogOut,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ export default function AdminBottomNav() {
     { label: 'Bahan', fullLabel: 'Gudang Bahan Baku', icon: Boxes, path: '/admin/bahan' },
     { label: 'Produk', fullLabel: 'Katalog Produk & Resep', icon: Package, path: '/admin/produk' },
     { label: 'Setting', fullLabel: 'Pengaturan Sistem', icon: Settings, path: '/admin/pengaturan' },
+    { label: 'Akun', fullLabel: 'Pengaturan Akun', icon: UserCog, path: '/admin/akun' },
   ];
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export default function AdminBottomNav() {
   };
 
   const handleGo = (path) => {
+    if (!path.startsWith('/admin')) return;
     if (location.pathname !== path) {
       navigate(path);
     }
@@ -50,13 +53,18 @@ export default function AdminBottomNav() {
     <>
       <style>{`
         @media (min-width: 768px) {
-          body:has(.admin-sidebar-active) {
-            padding-left: 14rem;
+          body:has(.admin-sidebar-active) #root > div {
+            padding-left: 14rem !important;
+            padding-bottom: 2rem !important;
+          }
+          body:has(.admin-sidebar-active) #root > div > header > div,
+          body:has(.admin-sidebar-active) #root > div > main {
+            max-width: 100% !important;
           }
         }
         @media (min-width: 1024px) {
-          body:has(.admin-sidebar-active) {
-            padding-left: 16rem;
+          body:has(.admin-sidebar-active) #root > div {
+            padding-left: 16rem !important;
           }
         }
       `}</style>

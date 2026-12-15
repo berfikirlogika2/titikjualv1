@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -13,12 +14,49 @@ import {
 import { supabase } from '../supabaseClient';
 import CashierBottomNav from './CashierBottomNav';
 
+const getActiveOwnerId = async () => {
+  const localId = localStorage.getItem('owner_id');
+  if (localId && localId.trim() !== '') return localId;
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (session?.user) {
+    const metaOwner = session.user.user_metadata?.owner_id;
+    if (metaOwner) {
+      localStorage.setItem('owner_id', metaOwner);
+      return metaOwner;
+    }
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('owner_id, full_name, role')
+      .eq('id', session.user.id)
+      .maybeSingle();
+
+    if (prof?.owner_id) {
+      localStorage.setItem('owner_id', prof.owner_id);
+      return prof.owner_id;
+    }
+  }
+  return 'toko_123';
+};
+
 const getProductInitials = (name) => {
   if (!name) return 'PR';
   const words = name.trim().split(/\s+/);
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
   return name.substring(0, 2).toUpperCase();
 };
+
+const getInitials = (name) => {
+  if (!name) return 'KS';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
+};
+
+const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
 
 const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   const q = parseFloat(qty) || 0;
@@ -97,8 +135,8 @@ export default function CashierDashboard() {
   const [variantModalProduct, setVariantModalProduct] = useState(null);
 
   const [cashierProfile, setCashierProfile] = useState({
-    name: localStorage.getItem('nama_lengkap') || 'Kasir Outlet',
-    role: localStorage.getItem('user_role') || 'Kasir',
+    name: 'Kasir Outlet',
+    role: 'Kasir',
     ownerId: localStorage.getItem('owner_id') || 'toko_123',
   });
 
@@ -106,44 +144,41 @@ export default function CashierDashboard() {
     localStorage.setItem('cashier_cart', JSON.stringify(cart));
   }, [cart]);
 
-  const getActiveOwnerId = async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
+  const resolveCashierIdentity = async (currentOwnerId) => {
+    const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
+    if (storedRole === 'kasir' && localStorage.getItem('nama_lengkap')) {
+      return localStorage.getItem('nama_lengkap');
+    }
 
     const {
       data: { session },
     } = await supabase.auth.getSession();
 
     if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
       const { data: prof } = await supabase
         .from('profiles')
-        .select('owner_id, full_name, role')
+        .select('full_name, username, role')
         .eq('id', session.user.id)
         .maybeSingle();
 
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
+      if (prof?.full_name || prof?.username) {
+        return prof.full_name || prof.username;
       }
     }
-    return 'toko_123';
+
+    return localStorage.getItem(`cashier_name_${currentOwnerId}`) || 'Kasir Outlet';
   };
 
   const fetchProducts = async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
-      const storedName = localStorage.getItem('nama_lengkap') || 'Kasir Outlet';
-      const storedRole = localStorage.getItem('user_role') || 'Kasir';
+      const resolvedName = await resolveCashierIdentity(currentOwnerId);
+      localStorage.setItem(`cashier_name_${currentOwnerId}`, resolvedName);
 
       setCashierProfile({
-        name: storedName,
-        role: storedRole,
+        name: resolvedName,
+        role: 'Kasir',
         ownerId: currentOwnerId,
       });
 
@@ -293,18 +328,8 @@ export default function CashierDashboard() {
     });
   };
 
-  const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
-
-  const getInitials = (name) => {
-    if (!name) return 'KS';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return name.substring(0, 2).toUpperCase();
-  };
-
   return (
-    <div className="bg-[#F1F2F6] text-[#1A1A1A] font-sans min-h-screen flex flex-col relative pb-[130px] lg:pb-10">
-      {/* HEADER */}
+    <div className="bg-[#F1F2F6] text-[#1A1A1A] font-sans min-h-dvh flex flex-col relative pb-[calc(env(safe-area-inset-bottom)+144px)] lg:pb-10">
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-gray-200/60 px-4 md:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-emerald-100 border border-emerald-200 text-[#01A684] font-bold flex items-center justify-center text-sm shrink-0">
@@ -336,9 +361,7 @@ export default function CashierDashboard() {
         </div>
       </header>
 
-      {/* MAIN GRID: KATALOG KIRI + KERANJANG KANAN (DESKTOP) */}
       <main className="w-full max-w-7xl mx-auto px-4 md:px-8 pt-4 flex flex-col lg:grid lg:grid-cols-12 gap-5 items-start">
-        {/* KOLOM KIRI: PENCARIAN, KATEGORI & PRODUK */}
         <div className="lg:col-span-8 w-full flex flex-col gap-3.5">
           <div className="relative">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -423,7 +446,6 @@ export default function CashierDashboard() {
           )}
         </div>
 
-        {/* KOLOM KANAN: KERANJANG PESANAN (DESKTOP) */}
         <aside className="hidden lg:flex lg:col-span-4 w-full bg-white rounded-3xl border border-gray-100 shadow-xs p-5 flex-col gap-4 sticky top-20">
           <div className="flex items-center justify-between border-b border-gray-100 pb-3">
             <div className="flex items-center gap-2">
@@ -497,9 +519,8 @@ export default function CashierDashboard() {
         </aside>
       </main>
 
-      {/* FLOATING BAR KERANJANG MOBILE */}
       {cart.length > 0 && (
-        <div className="lg:hidden fixed bottom-24 left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40">
+        <div className="lg:hidden fixed bottom-[calc(env(safe-area-inset-bottom)+88px)] left-1/2 -translate-x-1/2 w-[92%] max-w-md z-40">
           <div className="bg-[#181b2b] text-white rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3">
             <button
               type="button"
@@ -526,10 +547,9 @@ export default function CashierDashboard() {
         </div>
       )}
 
-      {/* MODAL PILIH VARIAN PRODUK */}
       {variantModalProduct && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-3">
+          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-3 max-h-[85dvh] overflow-y-auto">
             <div className="flex justify-between items-center">
               <h3 className="text-sm font-bold text-[#1A1A1A]">Pilih Varian: {variantModalProduct.name}</h3>
               <button
@@ -557,10 +577,9 @@ export default function CashierDashboard() {
         </div>
       )}
 
-      {/* MODAL DETAIL KERANJANG MOBILE */}
       {showMobileCart && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-end justify-center lg:hidden">
-          <div className="bg-white rounded-t-3xl p-5 w-full max-w-md max-h-[80vh] flex flex-col gap-3">
+          <div className="bg-white rounded-t-3xl p-5 pb-[calc(env(safe-area-inset-bottom)+24px)] w-full max-w-md max-h-[85dvh] flex flex-col gap-3">
             <div className="flex justify-between items-center border-b border-gray-100 pb-3">
               <h3 className="text-sm font-bold">Detail Keranjang ({totalItems} Item)</h3>
               <button
@@ -606,7 +625,7 @@ export default function CashierDashboard() {
                 setShowMobileCart(false);
                 handleProceedToOrder();
               }}
-              className="w-full py-3.5 rounded-2xl bg-[#01A684] text-white font-bold text-xs border-0 cursor-pointer"
+              className="w-full py-3.5 rounded-2xl bg-[#01A684] text-white font-bold text-xs border-0 cursor-pointer shrink-0"
             >
               Lanjut ke Pembayaran • Rp {formatRp(subtotal)}
             </button>

@@ -3,6 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Filter, Image as ImageIcon, X, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
+const isExpenseType = (tx) => {
+  const t = String(tx?.type || '').toLowerCase();
+  return t === 'keluar' || t === 'pengeluaran' || t === 'expense';
+};
+
 export default function OwnerSemuaTransaksi() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Semua');
@@ -64,8 +69,58 @@ export default function OwnerSemuaTransaksi() {
         rawData = data || [];
       }
 
-      const formattedData = rawData.map((tx, idx) => {
-        const role = (tx.role || (tx.cashier_name ? 'kasir' : 'owner')).toLowerCase();
+      const { data: payoutRows } = await supabase
+        .from('commission_payouts')
+        .select('*')
+        .eq('owner_id', currentOwnerId);
+
+      const existingTxKeys = new Set(
+        rawData.map((tx) => {
+          const ts = tx.created_at ? String(tx.created_at).slice(0, 16) : '';
+          const amt = Number(tx.total_pay ?? tx.total_amount ?? 0);
+          return `${ts}_${amt}_${String(tx.notes || '').toLowerCase()}`;
+        })
+      );
+
+      const syntheticPayoutTx = (payoutRows || [])
+        .map((p, i) => {
+          const amt = Number(p.amount || 0);
+          if (amt <= 0) return null;
+          const paidAt = p.paid_at || p.created_at || new Date().toISOString();
+          const staffLabel = p.staff_name || p.cashier_name || p.employee_name || 'Staf';
+          const noteText = `[Komisi] Pembayaran komisi ${staffLabel}`;
+          const dedupKey = `${String(paidAt).slice(0, 16)}_${amt}_${noteText.toLowerCase()}`;
+          if (existingTxKeys.has(dedupKey)) return null;
+
+          return {
+            id: p.id || `payout-${i}`,
+            invoice_no: p.invoice_no || `KMS-${String(i + 1).padStart(4, '0')}`,
+            type: 'Keluar',
+            notes: noteText,
+            total_pay: amt,
+            tax: 0,
+            discount: 0,
+            payment_method: p.payment_method || 'Transfer / Kas',
+            owner_id: currentOwnerId,
+            cashier_name: staffLabel,
+            role: 'owner',
+            created_at: paidAt,
+          };
+        })
+        .filter(Boolean);
+
+      const mergedRaw = [...rawData, ...syntheticPayoutTx].sort((a, b) => {
+        const da = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const db = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return db - da;
+      });
+
+      const formattedData = mergedRaw.map((tx, idx) => {
+        const isOut = isExpenseType(tx);
+        const role = String(
+          tx.role || (isOut && String(tx.notes || '').toLowerCase().includes('komisi') ? 'owner' : tx.cashier_name ? 'kasir' : 'owner')
+        ).toLowerCase();
+
         let prefix = 'TRX-OWN';
         if (role === 'cashier' || role === 'kasir') prefix = 'TRX-KSR';
         else if (role === 'admin') prefix = 'TRX-ADM';
@@ -82,22 +137,21 @@ export default function OwnerSemuaTransaksi() {
             ? `Pelanggan: ${tx.member_name}`
             : '-';
 
-        const isMasuk = (tx.type || 'Masuk') === 'Masuk';
         const descText =
           tx.notes ||
           tx.description ||
-          (isMasuk ? `Penjualan (${tx.order_type || 'POS'})` : 'Pengeluaran Operasional');
+          (!isOut ? `Penjualan (${tx.order_type || 'POS'})` : 'Pengeluaran Operasional');
 
         return {
           id: codeDisplay,
-          date: tx.created_at ? tx.created_at.replace('T', ' ').substring(0, 16) : '-',
-          type: isMasuk ? 'Masuk' : 'Keluar',
+          date: tx.created_at ? String(tx.created_at).replace('T', ' ').substring(0, 16) : '-',
+          type: isOut ? 'Keluar' : 'Masuk',
           description: descText,
           productDetails: itemsSummary,
           amount: Number(tx.total_pay ?? tx.total_amount ?? 0),
           tax: Number(tx.tax || 0),
           discount: Number(tx.discount || 0),
-          method: tx.payment_method ? tx.payment_method.toUpperCase() : isMasuk ? 'CASH' : 'KAS KELUAR',
+          method: tx.payment_method ? String(tx.payment_method).toUpperCase() : !isOut ? 'CASH' : 'KAS KELUAR',
           ownerId: tx.owner_id || currentOwnerId,
           accountName: tx.cashier_name || tx.actor_name || 'Owner Utama',
           role,
@@ -125,6 +179,11 @@ export default function OwnerSemuaTransaksi() {
     return true;
   });
 
+  const escapeCsvCell = (val) => {
+    const str = String(val ?? '');
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
   const handleExportCsv = () => {
     if (filteredTransactions.length === 0) {
       alert('Tidak ada data transaksi untuk diekspor.');
@@ -141,37 +200,47 @@ export default function OwnerSemuaTransaksi() {
       'Pajak (Rp)',
       'Diskon (Rp)',
       'Metode',
-      'Pelaku',
+      'ID Owner',
+      'Nama Akun (Pelaku)',
       'Helper',
     ];
 
-    const rows = filteredTransactions.map((t) => [
-      `"${t.id}"`,
-      `"${t.date}"`,
-      `"${t.type}"`,
-      `"${t.description.replace(/"/g, '""')}"`,
-      `"${t.productDetails.replace(/"/g, '""')}"`,
-      t.amount,
-      t.tax,
-      t.discount,
-      `"${t.method}"`,
-      `"${t.accountName}"`,
-      `"${t.helper}"`,
-    ]);
+    const delimiter = ';';
+    const lines = [
+      'sep=;',
+      headers.map(escapeCsvCell).join(delimiter),
+      ...filteredTransactions.map((t) =>
+        [
+          escapeCsvCell(t.id),
+          escapeCsvCell(t.date),
+          escapeCsvCell(t.type),
+          escapeCsvCell(t.description),
+          escapeCsvCell(t.productDetails),
+          escapeCsvCell(t.amount.toLocaleString('id-ID')),
+          escapeCsvCell(t.tax.toLocaleString('id-ID')),
+          escapeCsvCell(t.discount.toLocaleString('id-ID')),
+          escapeCsvCell(t.method),
+          escapeCsvCell(t.ownerId),
+          escapeCsvCell(t.accountName),
+          escapeCsvCell(t.helper),
+        ].join(delimiter)
+      ),
+    ];
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvWithBom = '\uFEFF' + lines.join('\r\n');
+    const blob = new Blob([csvWithBom], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.href = url;
     link.setAttribute('download', `Laporan_Transaksi_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] font-sans antialiased pb-24 pt-16">
-      {/* Top App Bar */}
       <header className="fixed top-0 w-full z-50 flex items-center justify-between px-4 h-16 bg-white border-b border-[#E9EBED]">
         <button
           type="button"
@@ -191,9 +260,7 @@ export default function OwnerSemuaTransaksi() {
         </button>
       </header>
 
-      {/* Main Content */}
       <main className="p-4 md:p-6 lg:p-8 flex flex-col gap-6 max-w-7xl mx-auto w-full">
-        {/* Summary Card */}
         <div className="bg-white rounded-2xl p-5 border border-[#E9EBED] shadow-sm">
           <div className="grid grid-cols-2 gap-4">
             <div className="flex flex-col pr-4 border-r border-[#E9EBED]">
@@ -219,7 +286,6 @@ export default function OwnerSemuaTransaksi() {
           </div>
         </div>
 
-        {/* Filter Peran Pelaku */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             <span className="text-xs font-bold text-[#86899B] flex items-center gap-1 shrink-0">
@@ -242,7 +308,6 @@ export default function OwnerSemuaTransaksi() {
           </div>
         </div>
 
-        {/* Table Container */}
         <div className="bg-white rounded-2xl border border-[#E9EBED] p-5 w-full flex flex-col gap-4 shadow-sm">
           <div className="flex justify-between items-center">
             <h2 className="text-lg font-bold text-[#181b2b]">Riwayat Lengkap ({filteredTransactions.length} Data)</h2>
@@ -341,7 +406,6 @@ export default function OwnerSemuaTransaksi() {
         </div>
       </main>
 
-      {/* Modal Lihat Bukti Foto Struk */}
       {selectedReceipt && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-4 relative">

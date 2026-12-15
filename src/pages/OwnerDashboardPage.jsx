@@ -31,7 +31,61 @@ import {
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
-export default function OwnerDashboardPage() {
+const getActiveOwnerId = async () => {
+  const localId = localStorage.getItem('owner_id');
+  if (localId && localId.trim() !== '') return localId;
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (session?.user) {
+    const metaOwner = session.user.user_metadata?.owner_id;
+    if (metaOwner) {
+      localStorage.setItem('owner_id', metaOwner);
+      return metaOwner;
+    }
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('owner_id')
+      .eq('id', session.user.id)
+      .maybeSingle();
+    if (prof?.owner_id) {
+      localStorage.setItem('owner_id', prof.owner_id);
+      return prof.owner_id;
+    }
+  }
+  return 'toko_123';
+};
+
+const getInitials = (name) => {
+  if (!name || name === 'Memuat...') return 'OW';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
+};
+
+const formatRp = (val) => {
+  if (val === undefined || val === null || val === '') return '0';
+  const digits = String(val).replace(/\D/g, '');
+  if (!digits) return '0';
+  return Number(digits).toLocaleString('id-ID');
+};
+
+const formatRupiahInput = (val) => {
+  if (val === undefined || val === null || val === '') return '';
+  const digits = String(val).replace(/\D/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+};
+
+const parseRupiahInput = (val) => {
+  if (!val) return 0;
+  const digits = String(val).replace(/\D/g, '');
+  return digits ? parseInt(digits, 10) : 0;
+};
+
+export default function OwnerDashboard() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Bulan');
   const [loading, setLoading] = useState(true);
@@ -61,44 +115,19 @@ export default function OwnerDashboardPage() {
       status: 'Tahap Pengembangan',
     },
   ]);
-  const [newBranch, setNewBranch] = useState({
-    name: '',
-    address: '',
-    manager: '',
-  });
+  const [newBranch, setNewBranch] = useState({ name: '', address: '', manager: '' });
   const [savingBranch, setSavingBranch] = useState(false);
   const [branchNotice, setBranchNotice] = useState('');
 
   const [ewallets, setEwallets] = useState([
-    {
-      id: 'dana',
-      name: 'DANA',
-      accountId: '',
-      connected: false,
-      autoQris: true,
-      autoSettlement: true,
-    },
-    {
-      id: 'gopay',
-      name: 'GoPay',
-      accountId: '',
-      connected: false,
-      autoQris: true,
-      autoSettlement: true,
-    },
-    {
-      id: 'qris',
-      name: 'QRIS',
-      accountId: '',
-      connected: false,
-      autoQris: true,
-      autoSettlement: true,
-    },
+    { id: 'dana', name: 'DANA', accountId: '', connected: false, autoQris: true, autoSettlement: true },
+    { id: 'gopay', name: 'GoPay', accountId: '', connected: false, autoQris: true, autoSettlement: true },
+    { id: 'qris', name: 'QRIS', accountId: '', connected: false, autoQris: true, autoSettlement: true },
   ]);
   const [ewalletNotice, setEwalletNotice] = useState('');
 
   const [ownerProfile, setOwnerProfile] = useState({
-    name: localStorage.getItem('nama_lengkap') || 'Memuat...',
+    name: 'Owner Outlet',
     initials: 'OW',
   });
 
@@ -112,6 +141,8 @@ export default function OwnerDashboardPage() {
     omzet: 0,
     pemasukan: 0,
     pengeluaran: 0,
+    komisiTerbayar: 0,
+    gajiTerbayar: 0,
     saldo: 0,
     totalProduk: 0,
     totalBahan: 0,
@@ -119,46 +150,12 @@ export default function OwnerDashboardPage() {
     totalStaf: 0,
     totalTransaksi: 0,
     breakdown: [
-      { label: 'Gaji Staff', pct: '45%', color: 'bg-[#01a684]', textCol: 'text-[#01a684]' },
-      { label: 'Bahan Baku', pct: '25%', color: 'bg-amber-600', textCol: 'text-amber-600' },
-      { label: 'Sewa Tempat', pct: '15%', color: 'bg-teal-500', textCol: 'text-teal-600' },
-      { label: 'Lainnya', pct: '15%', color: 'bg-slate-300', textCol: 'text-slate-500' },
+      { label: 'Komisi Staf', pct: '0%', color: 'bg-[#01a684]', textCol: 'text-[#01a684]' },
+      { label: 'Bahan & Modal', pct: '0%', color: 'bg-amber-600', textCol: 'text-amber-600' },
+      { label: 'Operasional', pct: '0%', color: 'bg-teal-500', textCol: 'text-teal-600' },
+      { label: 'Lainnya', pct: '0%', color: 'bg-slate-300', textCol: 'text-slate-500' },
     ],
   });
-
-  const getActiveOwnerId = async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    return 'toko_123';
-  };
-
-  const getInitials = (name) => {
-    if (!name || name === 'Memuat...') return 'OW';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return name.substring(0, 2).toUpperCase();
-  };
 
   useEffect(() => {
     if ('Notification' in window) {
@@ -187,9 +184,7 @@ export default function OwnerDashboardPage() {
     if (localBranchRaw) {
       try {
         const parsed = JSON.parse(localBranchRaw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBranches(parsed);
-        }
+        if (Array.isArray(parsed) && parsed.length > 0) setBranches(parsed);
       } catch {}
     }
 
@@ -197,11 +192,46 @@ export default function OwnerDashboardPage() {
     if (localEwRaw) {
       try {
         const parsedEw = JSON.parse(localEwRaw);
-        if (Array.isArray(parsedEw) && parsedEw.length > 0) {
-          setEwallets(parsedEw);
-        }
+        if (Array.isArray(parsedEw) && parsedEw.length > 0) setEwallets(parsedEw);
       } catch {}
     }
+  };
+
+  const resolveOwnerIdentity = async (currentOwnerId) => {
+    const { data: ownerProf } = await supabase
+      .from('profiles')
+      .select('full_name, username, role')
+      .eq('owner_id', currentOwnerId)
+      .ilike('role', 'owner')
+      .limit(1)
+      .maybeSingle();
+
+    if (ownerProf?.full_name || ownerProf?.username) {
+      return ownerProf.full_name || ownerProf.username;
+    }
+
+    const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (session?.user) {
+      const { data: userProf } = await supabase
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', session.user.id)
+        .maybeSingle();
+
+      if (String(userProf?.role || '').toLowerCase() === 'owner' && userProf?.full_name) {
+        return userProf.full_name;
+      }
+    }
+
+    if (storedRole === 'owner' && localStorage.getItem('nama_lengkap')) {
+      return localStorage.getItem('nama_lengkap');
+    }
+
+    return localStorage.getItem(`owner_name_${currentOwnerId}`) || 'Owner Outlet';
   };
 
   const loadDashboardAll = async () => {
@@ -210,60 +240,44 @@ export default function OwnerDashboardPage() {
       const currentOwnerId = await getActiveOwnerId();
       await loadExtraDrawerData(currentOwnerId);
 
-      let fetchedName = localStorage.getItem('nama_lengkap') || '';
-
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (session?.user) {
-        const { data: profileById } = await supabase
-          .from('profiles')
-          .select('full_name')
-          .eq('id', session.user.id)
-          .maybeSingle();
-
-        fetchedName = profileById?.full_name || session.user.user_metadata?.full_name || fetchedName;
-      }
-
-      if (!fetchedName) {
-        const { data: profileByOwnerId } = await supabase
-          .from('profiles')
-          .select('full_name')
-          .eq('owner_id', currentOwnerId)
-          .eq('role', 'owner')
-          .limit(1)
-          .maybeSingle();
-
-        fetchedName = profileByOwnerId?.full_name || 'Owner Outlet';
-      }
+      const resolvedOwnerName = await resolveOwnerIdentity(currentOwnerId);
+      localStorage.setItem(`owner_name_${currentOwnerId}`, resolvedOwnerName);
 
       setOwnerProfile({
-        name: fetchedName,
-        initials: getInitials(fetchedName),
+        name: resolvedOwnerName,
+        initials: getInitials(resolvedOwnerName),
       });
 
       const now = new Date();
       let txQuery = supabase
         .from('transactions')
-        .select('total_pay, type, cashier_name, staff_helper, created_at')
+        .select('total_pay, type, cashier_name, staff_helper, notes, created_at')
+        .eq('owner_id', currentOwnerId);
+
+      let payoutQuery = supabase
+        .from('commission_payouts')
+        .select('amount, paid_at')
         .eq('owner_id', currentOwnerId);
 
       if (activeFilter === 'Minggu') {
         const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
         txQuery = txQuery.gte('created_at', weekAgo);
+        payoutQuery = payoutQuery.gte('paid_at', weekAgo);
       } else if (activeFilter === 'Bulan') {
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
         txQuery = txQuery.gte('created_at', startOfMonth);
+        payoutQuery = payoutQuery.gte('paid_at', startOfMonth);
       } else if (activeFilter === 'Tahun') {
         const startOfYear = new Date(now.getFullYear(), 0, 1).toISOString();
         txQuery = txQuery.gte('created_at', startOfYear);
+        payoutQuery = payoutQuery.gte('paid_at', startOfYear);
       }
 
       const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
 
       const [
         { data: txs },
+        { data: payoutsInPeriod },
         { data: monthlyTxs },
         { data: staffData },
         { data: estData },
@@ -273,9 +287,10 @@ export default function OwnerDashboardPage() {
         { count: stafCount },
       ] = await Promise.all([
         txQuery,
+        payoutQuery,
         supabase
           .from('transactions')
-          .select('total_pay, type, cashier_name, staff_helper, created_at')
+          .select('total_pay, type, cashier_name, staff_helper, notes, created_at')
           .eq('owner_id', currentOwnerId)
           .gte('created_at', startOfCurrentMonth),
         supabase.from('profiles').select('*').eq('owner_id', currentOwnerId),
@@ -287,24 +302,63 @@ export default function OwnerDashboardPage() {
       ]);
 
       let totalOmzet = 0;
-      let totalKeluar = 0;
+      let totalKeluarDariTx = 0;
+      let komisiDariTx = 0;
+      let gajiDariTx = 0;
+      let bahanDariTx = 0;
+      let opsDariTx = 0;
+      let lainnyaDariTx = 0;
       let countTrx = 0;
 
       (txs || []).forEach((curr) => {
         const amount = Number(curr.total_pay ?? 0);
-        const type = curr.type || 'Masuk';
-        if (type === 'Masuk') {
+        const type = String(curr.type || 'Masuk').toLowerCase();
+        const notesLower = String(curr.notes || '').toLowerCase();
+
+        if (type === 'masuk') {
           totalOmzet += amount;
           countTrx++;
-        } else if (type === 'Keluar') {
-          totalKeluar += amount;
+        } else if (type === 'keluar' || type === 'pengeluaran' || type === 'expense') {
+          totalKeluarDariTx += amount;
+          if (notesLower.includes('komisi')) {
+            komisiDariTx += amount;
+          } else if (notesLower.includes('gaji')) {
+            gajiDariTx += amount;
+            lainnyaDariTx += amount;
+          } else if (notesLower.includes('bahan') || notesLower.includes('modal')) {
+            bahanDariTx += amount;
+          } else if (
+            notesLower.includes('operasional') ||
+            notesLower.includes('listrik') ||
+            notesLower.includes('sewa')
+          ) {
+            opsDariTx += amount;
+          } else {
+            lainnyaDariTx += amount;
+          }
         }
       });
 
-      const netSaldo = totalOmzet - totalKeluar;
+      const komisiDariPayouts = (payoutsInPeriod || []).reduce(
+        (sum, p) => sum + Number(p.amount || 0),
+        0
+      );
+      const extraPayoutNotInTx = Math.max(0, komisiDariPayouts - komisiDariTx);
+      const totalKomisiTerbayar = komisiDariTx + extraPayoutNotInTx;
+      const effectiveKeluar = totalKeluarDariTx + extraPayoutNotInTx;
+
+      if (extraPayoutNotInTx > 0) {
+        lainnyaDariTx += extraPayoutNotInTx;
+      }
+
+      const denomBreakdown = Math.max(1, effectiveKeluar);
+      const pctKomisi = Math.round((totalKomisiTerbayar / denomBreakdown) * 100);
+      const pctBahan = Math.round((bahanDariTx / denomBreakdown) * 100);
+      const pctOps = Math.round((opsDariTx / denomBreakdown) * 100);
+      const pctLain = Math.max(0, 100 - (pctKomisi + pctBahan + pctOps));
 
       const validMonthlySales = (monthlyTxs || []).filter(
-        (t) => (t.type || 'Masuk').toLowerCase() !== 'keluar'
+        (t) => !['keluar', 'pengeluaran', 'expense'].includes(String(t.type || 'Masuk').toLowerCase())
       );
 
       let sumGajiKomisi = 0;
@@ -349,20 +403,47 @@ export default function OwnerDashboardPage() {
         operasionalTetap,
       });
 
-      setDashboardData((prev) => ({
-        ...prev,
+      setDashboardData({
         omzet: totalOmzet,
         pemasukan: totalOmzet,
-        pengeluaran: totalKeluar,
-        saldo: netSaldo,
+        pengeluaran: effectiveKeluar,
+        komisiTerbayar: totalKomisiTerbayar,
+        gajiTerbayar: gajiDariTx,
+        saldo: totalOmzet - effectiveKeluar,
         totalProduk: prodCount || 0,
         totalBahan: bahanCount || 0,
         totalDiskon: diskonCount || 0,
         totalStaf: stafCount || 0,
         totalTransaksi: countTrx,
-      }));
+        breakdown: [
+          {
+            label: `Komisi Staf (Rp ${formatRp(totalKomisiTerbayar)})`,
+            pct: `${pctKomisi}%`,
+            color: 'bg-[#01a684]',
+            textCol: 'text-[#01a684]',
+          },
+          {
+            label: `Bahan & Modal (Rp ${formatRp(bahanDariTx)})`,
+            pct: `${pctBahan}%`,
+            color: 'bg-amber-600',
+            textCol: 'text-amber-600',
+          },
+          {
+            label: `Operasional (Rp ${formatRp(opsDariTx)})`,
+            pct: `${pctOps}%`,
+            color: 'bg-teal-500',
+            textCol: 'text-teal-600',
+          },
+          {
+            label: `Gaji & Lainnya (Rp ${formatRp(lainnyaDariTx)})`,
+            pct: `${pctLain}%`,
+            color: 'bg-slate-400',
+            textCol: 'text-slate-600',
+          },
+        ],
+      });
     } catch (err) {
-      console.error('Gagal mengambil data dashboard:', err.message);
+      console.error('Gagal mengambil data dashboard owner:', err.message);
     } finally {
       setLoading(false);
     }
@@ -382,7 +463,7 @@ export default function OwnerDashboardPage() {
 
   const handleSaveCashflow = async (e) => {
     e.preventDefault();
-    const numericAmount = Number(String(cfForm.amount).replace(/[^0-9]/g, ''));
+    const numericAmount = parseRupiahInput(cfForm.amount);
     if (!numericAmount || numericAmount <= 0) {
       setCfMessage('Masukkan nominal transaksi yang valid.');
       return;
@@ -392,17 +473,17 @@ export default function OwnerDashboardPage() {
     setCfMessage('');
     try {
       const ownerId = await getActiveOwnerId();
-      const numericHpp = Number(String(cfForm.hppAmount).replace(/[^0-9]/g, '')) || 0;
+      const numericHpp = parseRupiahInput(cfForm.hppAmount);
       const isoDate = cfForm.txDate
         ? new Date(`${cfForm.txDate}T${new Date().toTimeString().slice(0, 8)}`).toISOString()
         : new Date().toISOString();
 
-      const actorLabel =
-        ownerProfile.name && ownerProfile.name !== 'Memuat...' ? ownerProfile.name : 'Owner';
+      const invoiceCode = `TRX-${Date.now().toString().slice(-8)}`;
 
       const { error } = await supabase.from('transactions').insert([
         {
           owner_id: ownerId,
+          invoice_no: invoiceCode,
           type: cfForm.type,
           subtotal: numericAmount,
           tax: 0,
@@ -411,7 +492,7 @@ export default function OwnerDashboardPage() {
           amount_paid: numericAmount,
           change_amount: 0,
           payment_method: cfForm.paymentMethod,
-          cashier_name: actorLabel,
+          cashier_name: ownerProfile.name || 'Owner',
           notes: `[${cfForm.category}] ${cfForm.notes?.trim() || `${cfForm.type} Manual Owner`}${
             numericHpp > 0 ? ` | HPP/Modal: ${numericHpp}` : ''
           }`,
@@ -422,16 +503,11 @@ export default function OwnerDashboardPage() {
       if (error) throw error;
 
       setCfMessage(
-        `Transaksi ${cfForm.type === 'Masuk' ? 'Pemasukan' : 'Pengeluaran'} Rp ${Number(
+        `Transaksi ${cfForm.type === 'Masuk' ? 'Pemasukan' : 'Pengeluaran'} Rp ${formatRp(
           numericAmount
-        ).toLocaleString('id-ID')} tersimpan ke tabel transactions.`
+        )} (${invoiceCode}) tersimpan.`
       );
-      setCfForm((prev) => ({
-        ...prev,
-        amount: '',
-        hppAmount: '',
-        notes: '',
-      }));
+      setCfForm((prev) => ({ ...prev, amount: '', hppAmount: '', notes: '' }));
       await loadDashboardAll();
     } catch (err) {
       setCfMessage(`Gagal menyimpan transaksi: ${err?.message || 'Terjadi kesalahan'}`);
@@ -446,7 +522,6 @@ export default function OwnerDashboardPage() {
       setBranchNotice('Nama cabang wajib diisi.');
       return;
     }
-
     setSavingBranch(true);
     setBranchNotice('');
     try {
@@ -458,14 +533,11 @@ export default function OwnerDashboardPage() {
         manager: newBranch.manager.trim() || 'Belum ditugaskan',
         status: 'Tahap Pengembangan',
       };
-
       const updated = [draftItem, ...branches];
       setBranches(updated);
       localStorage.setItem(`owner_branches_${ownerId}`, JSON.stringify(updated));
       setNewBranch({ name: '', address: '', manager: '' });
-      setBranchNotice(
-        `Draf cabang "${draftItem.name}" tersimpan lokal (Tahap Pengembangan).`
-      );
+      setBranchNotice(`Draf cabang "${draftItem.name}" tersimpan lokal (Tahap Pengembangan).`);
     } finally {
       setSavingBranch(false);
     }
@@ -494,10 +566,8 @@ export default function OwnerDashboardPage() {
     await persistEwallets(nextList);
   };
 
-  const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
-
   return (
-    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
+    <div className="bg-[#F1F2F6] min-h-dvh text-[#181b2b] pb-[calc(env(safe-area-inset-bottom)+144px)] lg:pb-12 font-sans antialiased relative">
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
           <div className="flex items-center gap-2.5">
@@ -610,9 +680,9 @@ export default function OwnerDashboardPage() {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
-            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+            <div className="bg-emerald-50/55 backdrop-blur-md rounded-2xl border border-emerald-200/70 p-3.5 shadow-2xs flex flex-col justify-between">
               <div className="flex justify-between items-center mb-1.5">
-                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">PEMASUKAN</span>
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#01a684] uppercase tracking-wider">PEMASUKAN</span>
                 <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
                   <ArrowDownLeft size={12} />
                 </div>
@@ -621,16 +691,16 @@ export default function OwnerDashboardPage() {
                 <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pemasukan)}`}
                 </div>
-                <span className="text-[9px] text-slate-500 font-medium block mt-1">
+                <span className="text-[9px] text-[#01a684] font-semibold block mt-1">
                   {dashboardData.totalTransaksi} Transaksi Berhasil
                 </span>
               </div>
             </div>
 
-            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+            <div className="bg-amber-50/75 backdrop-blur-md rounded-2xl border border-amber-200/80 p-3.5 shadow-2xs flex flex-col justify-between">
               <div className="flex justify-between items-center mb-1.5">
-                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">PENGELUARAN</span>
-                <div className="w-5 h-5 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
+                <span className="text-[9px] lg:text-[10px] font-bold text-amber-800 uppercase tracking-wider">PENGELUARAN</span>
+                <div className="w-5 h-5 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                   <ArrowUpRight size={12} />
                 </div>
               </div>
@@ -638,7 +708,9 @@ export default function OwnerDashboardPage() {
                 <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
                 </div>
-                <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
+                <span className="text-[9px] text-amber-800 font-semibold block mt-1">
+                  Gaji: Rp {formatRp(dashboardData.gajiTerbayar)} • Komisi: Rp {formatRp(dashboardData.komisiTerbayar)}
+                </span>
               </div>
             </div>
           </div>
@@ -650,13 +722,13 @@ export default function OwnerDashboardPage() {
             <div className="flex items-center justify-between gap-2">
               <div>
                 <span className="text-[9px] lg:text-[10px] font-bold uppercase tracking-wider text-[#86899B] flex items-center gap-1.5">
-                  <Calculator size={12} className="text-rose-500" /> ESTIMASI PENGELUARAN BULANAN
+                  <Calculator size={12} className="text-amber-600" /> ESTIMASI PENGELUARAN BULANAN
                 </span>
                 <h3 className="text-lg lg:text-2xl font-black text-[#181b2b] tabular-nums mt-0.5">
                   {loading ? '...' : `Rp ${formatRp(monthlyEstimate.total)}`}
                 </h3>
               </div>
-              <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 text-[11px] font-bold flex items-center gap-1 shrink-0">
+              <span className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold flex items-center gap-1 shrink-0">
                 Detail &amp; Atur <ChevronRight size={13} />
               </span>
             </div>
@@ -772,9 +844,9 @@ export default function OwnerDashboardPage() {
           <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white/90 p-4 lg:p-5 shadow-xs">
             <div className="flex justify-between items-center mb-3">
               <h3 className="text-[11px] lg:text-xs font-bold uppercase tracking-wider text-[#181b2b] flex items-center gap-1.5">
-                <PieChart size={14} className="text-[#01a684]" /> Rincian Pengeluaran
+                <PieChart size={14} className="text-amber-600" /> Rincian Pengeluaran
               </h3>
-              <span className="text-[9px] font-extrabold text-[#01a684] bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+              <span className="text-[9px] font-extrabold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
                 {activeFilter}
               </span>
             </div>
@@ -791,7 +863,7 @@ export default function OwnerDashboardPage() {
                   />
                   <path
                     className="text-[#01a684]"
-                    strokeDasharray="45, 100"
+                    strokeDasharray={`${parseInt(dashboardData.breakdown[0]?.pct || '0', 10)}, 100`}
                     strokeWidth="4.5"
                     strokeLinecap="round"
                     stroke="currentColor"
@@ -800,8 +872,8 @@ export default function OwnerDashboardPage() {
                   />
                   <path
                     className="text-amber-600"
-                    strokeDasharray="25, 100"
-                    strokeDashoffset="-45"
+                    strokeDasharray={`${parseInt(dashboardData.breakdown[1]?.pct || '0', 10)}, 100`}
+                    strokeDashoffset={`-${parseInt(dashboardData.breakdown[0]?.pct || '0', 10)}`}
                     strokeWidth="4.5"
                     strokeLinecap="round"
                     stroke="currentColor"
@@ -810,8 +882,11 @@ export default function OwnerDashboardPage() {
                   />
                   <path
                     className="text-teal-500"
-                    strokeDasharray="15, 100"
-                    strokeDashoffset="-70"
+                    strokeDasharray={`${parseInt(dashboardData.breakdown[2]?.pct || '0', 10)}, 100`}
+                    strokeDashoffset={`-${
+                      parseInt(dashboardData.breakdown[0]?.pct || '0', 10) +
+                      parseInt(dashboardData.breakdown[1]?.pct || '0', 10)
+                    }`}
                     strokeWidth="4.5"
                     strokeLinecap="round"
                     stroke="currentColor"
@@ -829,12 +904,12 @@ export default function OwnerDashboardPage() {
 
               <div className="flex-1 flex flex-col gap-1.5">
                 {dashboardData.breakdown.map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full ${item.color}`} />
-                      <span className="font-bold text-[#181b2b] text-[10px]">{item.label}</span>
+                  <div key={idx} className="flex items-center justify-between text-xs gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${item.color}`} />
+                      <span className="font-bold text-[#181b2b] text-[10px] truncate">{item.label}</span>
                     </div>
-                    <span className={`font-black text-[10px] ${item.textCol}`}>{item.pct}</span>
+                    <span className={`font-black text-[10px] shrink-0 ${item.textCol}`}>{item.pct}</span>
                   </div>
                 ))}
               </div>
@@ -845,7 +920,7 @@ export default function OwnerDashboardPage() {
 
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex">
-          <div className="w-80 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col justify-between p-4 overflow-y-auto text-xs">
+          <div className="w-80 max-w-[85vw] bg-white h-dvh shadow-2xl flex flex-col justify-between p-4 pb-[calc(env(safe-area-inset-bottom)+20px)] overflow-y-auto text-xs">
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-gray-100 pb-3">
                 <div>
@@ -947,7 +1022,7 @@ export default function OwnerDashboardPage() {
             <button
               type="button"
               onClick={() => setIsDrawerOpen(false)}
-              className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border-0 cursor-pointer mt-4"
+              className="w-full py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border-0 cursor-pointer mt-4 shrink-0"
             >
               Tutup Menu
             </button>
@@ -957,8 +1032,8 @@ export default function OwnerDashboardPage() {
       )}
 
       {activeToolModal === 'cashflow' && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8 text-xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div>
                 <span className="text-[10px] font-bold uppercase text-[#01A684] block">
@@ -994,7 +1069,7 @@ export default function OwnerDashboardPage() {
                       cfForm.type === tipe
                         ? tipe === 'Masuk'
                           ? 'bg-[#01A684] text-white border-[#01A684]'
-                          : 'bg-rose-600 text-white border-rose-600'
+                          : 'bg-amber-700 text-white border-amber-700'
                         : 'bg-[#F8F9FB] text-gray-600 border-gray-200'
                     }`}
                   >
@@ -1043,22 +1118,24 @@ export default function OwnerDashboardPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Nominal (Rp) *
+                    NOMINAL (RP) *
                   </label>
                   <input
-                    type="number"
-                    min="1"
+                    type="text"
+                    inputMode="numeric"
                     value={cfForm.amount}
-                    onChange={(e) => setCfForm((prev) => ({ ...prev, amount: e.target.value }))}
-                    placeholder="Contoh: 100000"
-                    className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
+                    onChange={(e) =>
+                      setCfForm((prev) => ({ ...prev, amount: formatRupiahInput(e.target.value) }))
+                    }
+                    placeholder="Contoh: 100.000"
+                    className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none tabular-nums"
                     required
                   />
                 </div>
 
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Tanggal
+                    TANGGAL
                   </label>
                   <input
                     type="date"
@@ -1071,21 +1148,23 @@ export default function OwnerDashboardPage() {
 
               <div>
                 <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                  HPP / Modal (Opsional)
+                  HPP / MODAL (OPSIONAL)
                 </label>
                 <input
-                  type="number"
-                  min="0"
+                  type="text"
+                  inputMode="numeric"
                   value={cfForm.hppAmount}
-                  onChange={(e) => setCfForm((prev) => ({ ...prev, hppAmount: e.target.value }))}
+                  onChange={(e) =>
+                    setCfForm((prev) => ({ ...prev, hppAmount: formatRupiahInput(e.target.value) }))
+                  }
                   placeholder="Opsional (default mengikuti nominal bila Keluar)"
-                  className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none"
+                  className="w-full bg-[#F8F9FB] border border-gray-200 rounded-xl p-2.5 font-bold text-[#181b2b] outline-none tabular-nums"
                 />
               </div>
 
               <div>
                 <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                  Catatan
+                  CATATAN
                 </label>
                 <input
                   type="text"
@@ -1096,18 +1175,18 @@ export default function OwnerDashboardPage() {
                 />
               </div>
 
-              <div className="flex gap-2 pt-1">
+              <div className="flex gap-2 pt-2 sticky bottom-0 bg-white py-2 border-t border-gray-100">
                 <button
                   type="button"
                   onClick={() => setActiveToolModal(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-700 font-bold cursor-pointer bg-white"
+                  className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-700 font-bold cursor-pointer bg-white"
                 >
                   Tutup
                 </button>
                 <button
                   type="submit"
                   disabled={savingCf}
-                  className="flex-1 py-2.5 rounded-xl bg-[#01A684] hover:bg-[#019274] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
+                  className="flex-1 py-3 rounded-xl bg-[#01A684] hover:bg-[#019274] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
                 >
                   {savingCf ? 'Menyimpan...' : 'Simpan Transaksi'}
                 </button>
@@ -1118,8 +1197,8 @@ export default function OwnerDashboardPage() {
       )}
 
       {activeToolModal === 'branches' && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8 text-xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <Building2 size={18} className="text-[#01A684]" />
@@ -1185,7 +1264,7 @@ export default function OwnerDashboardPage() {
               <button
                 type="submit"
                 disabled={savingBranch}
-                className="w-full py-2.5 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
+                className="w-full py-3 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer disabled:opacity-60"
               >
                 {savingBranch ? 'Menyimpan...' : '+ Simpan Cabang'}
               </button>
@@ -1220,8 +1299,8 @@ export default function OwnerDashboardPage() {
       )}
 
       {activeToolModal === 'ewallet' && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8 text-xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <Smartphone size={18} className="text-[#01A684]" />
@@ -1270,7 +1349,7 @@ export default function OwnerDashboardPage() {
                     <button
                       type="button"
                       onClick={() => handleToggleEwallet(ew.id, 'connected')}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border-0 cursor-pointer transition-colors ${
+                      className={`px-3 py-2 rounded-xl text-[11px] font-bold border-0 cursor-pointer transition-colors ${
                         ew.connected
                           ? 'bg-[#01A684] text-white'
                           : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
@@ -1285,7 +1364,7 @@ export default function OwnerDashboardPage() {
                     value={ew.accountId}
                     onChange={(e) => handleEwalletAccountChange(ew.id, e.target.value)}
                     placeholder={`ID / No. Akun / Merchant ${ew.name} (opsional)`}
-                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#181b2b] outline-none"
+                    className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-[#181b2b] outline-none"
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-gray-600">
@@ -1314,8 +1393,8 @@ export default function OwnerDashboardPage() {
       )}
 
       {activeToolModal === 'about' && (
-        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90vh] overflow-y-auto text-xs">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl p-5 max-w-lg w-full shadow-2xl border border-gray-100 space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8 text-xs">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <Info size={18} className="text-[#01A684]" />
@@ -1378,7 +1457,7 @@ export default function OwnerDashboardPage() {
             <button
               type="button"
               onClick={() => setActiveToolModal(null)}
-              className="w-full py-2.5 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer"
+              className="w-full py-3 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer"
             >
               Tutup
             </button>

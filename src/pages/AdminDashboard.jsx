@@ -21,6 +21,50 @@ import {
 import { supabase } from '../supabaseClient';
 import AdminBottomNav from './AdminBottomNav';
 
+const getActiveOwnerId = async () => {
+  const localId = localStorage.getItem('owner_id');
+  if (localId && localId.trim() !== '') return localId;
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (session?.user) {
+    const metaOwner = session.user.user_metadata?.owner_id;
+    if (metaOwner) {
+      localStorage.setItem('owner_id', metaOwner);
+      return metaOwner;
+    }
+
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('owner_id')
+      .eq('id', session.user.id)
+      .maybeSingle();
+
+    if (prof?.owner_id) {
+      localStorage.setItem('owner_id', prof.owner_id);
+      return prof.owner_id;
+    }
+  }
+
+  return 'toko_123';
+};
+
+const getInitials = (name) => {
+  if (!name) return 'AD';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.substring(0, 2).toUpperCase();
+};
+
+const formatRp = (val) => {
+  if (val === undefined || val === null || val === '') return '0';
+  const digits = String(val).replace(/\D/g, '');
+  if (!digits) return '0';
+  return Number(digits).toLocaleString('id-ID');
+};
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Bulan');
@@ -28,7 +72,7 @@ export default function AdminDashboard() {
   const [maintenanceEstimate, setMaintenanceEstimate] = useState(0);
 
   const [adminProfile, setAdminProfile] = useState({
-    name: localStorage.getItem('nama_lengkap') || 'Admin Outlet',
+    name: 'Admin Outlet',
     initials: 'AD',
   });
 
@@ -44,70 +88,83 @@ export default function AdminDashboard() {
     totalTransaksi: 0,
   });
 
-  const getActiveOwnerId = async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
+  const resolveAdminIdentity = async (currentOwnerId) => {
+    const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
     const {
       data: { session },
     } = await supabase.auth.getSession();
 
     if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
+      const { data: currentProf } = await supabase
         .from('profiles')
-        .select('owner_id')
+        .select('full_name, username, role')
         .eq('id', session.user.id)
         .maybeSingle();
 
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
+      if (String(currentProf?.role || '').toLowerCase() === 'admin') {
+        return currentProf.full_name || currentProf.username || 'Admin Outlet';
       }
     }
-    return 'toko_123';
-  };
 
-  const getInitials = (name) => {
-    if (!name) return 'AD';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return name.substring(0, 2).toUpperCase();
+    if (storedRole === 'admin' && localStorage.getItem('nama_lengkap')) {
+      return localStorage.getItem('nama_lengkap');
+    }
+
+    const { data: adminProf } = await supabase
+      .from('profiles')
+      .select('full_name, username')
+      .eq('owner_id', currentOwnerId)
+      .ilike('role', 'admin')
+      .limit(1)
+      .maybeSingle();
+
+    if (adminProf?.full_name || adminProf?.username) {
+      return adminProf.full_name || adminProf.username;
+    }
+
+    return localStorage.getItem(`admin_name_${currentOwnerId}`) || 'Admin Outlet';
   };
 
   const loadDashboardAll = async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
-      const storedName = localStorage.getItem('nama_lengkap') || 'Admin Outlet';
+      const resolvedAdminName = await resolveAdminIdentity(currentOwnerId);
+      localStorage.setItem(`admin_name_${currentOwnerId}`, resolvedAdminName);
+
       setAdminProfile({
-        name: storedName,
-        initials: getInitials(storedName),
+        name: resolvedAdminName,
+        initials: getInitials(resolvedAdminName),
       });
 
       const now = new Date();
       let txQuery = supabase
         .from('transactions')
-        .select('total_pay, type, created_at')
+        .select('total_amount, total_pay, type, notes, created_at')
+        .eq('owner_id', currentOwnerId);
+
+      let payoutQuery = supabase
+        .from('commission_payouts')
+        .select('amount, paid_at')
         .eq('owner_id', currentOwnerId);
 
       if (activeFilter === 'Minggu') {
         const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
         txQuery = txQuery.gte('created_at', weekAgo);
+        payoutQuery = payoutQuery.gte('paid_at', weekAgo);
       } else if (activeFilter === 'Bulan') {
         const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
         txQuery = txQuery.gte('created_at', startOfMonth);
+        payoutQuery = payoutQuery.gte('paid_at', startOfMonth);
       } else if (activeFilter === 'Tahun') {
         const startOfYear = new Date(now.getFullYear(), 0, 1).toISOString();
         txQuery = txQuery.gte('created_at', startOfYear);
+        payoutQuery = payoutQuery.gte('paid_at', startOfYear);
       }
 
       const [
         { data: txs },
+        { data: payoutsInPeriod },
         { data: estData },
         { count: prodCount },
         { count: bahanCount },
@@ -115,6 +172,7 @@ export default function AdminDashboard() {
         { count: stafCount },
       ] = await Promise.all([
         txQuery,
+        payoutQuery,
         supabase
           .from('monthly_expense_estimates')
           .select('maintenance')
@@ -127,27 +185,40 @@ export default function AdminDashboard() {
       ]);
 
       let totalOmzet = 0;
-      let totalKeluar = 0;
+      let totalKeluarDariTx = 0;
+      let komisiDariTx = 0;
       let countTrx = 0;
 
       (txs || []).forEach((curr) => {
-        const amount = Number(curr.total_pay ?? 0);
-        const type = curr.type || 'Masuk';
-        if (type === 'Masuk') {
+        const amount = Number(curr.total_pay ?? curr.total_amount ?? 0);
+        const type = String(curr.type || 'Masuk').toLowerCase();
+        const notesLower = String(curr.notes || '').toLowerCase();
+
+        if (type === 'masuk') {
           totalOmzet += amount;
           countTrx++;
-        } else if (type === 'Keluar') {
-          totalKeluar += amount;
+        } else if (type === 'keluar' || type === 'pengeluaran' || type === 'expense') {
+          totalKeluarDariTx += amount;
+          if (notesLower.includes('komisi')) {
+            komisiDariTx += amount;
+          }
         }
       });
+
+      const komisiDariPayouts = (payoutsInPeriod || []).reduce(
+        (sum, p) => sum + Number(p.amount || 0),
+        0
+      );
+      const extraPayoutNotInTx = Math.max(0, komisiDariPayouts - komisiDariTx);
+      const effectiveKeluar = totalKeluarDariTx + extraPayoutNotInTx;
 
       setMaintenanceEstimate(Number(estData?.maintenance || 0));
 
       setDashboardData({
         omzet: totalOmzet,
         pemasukan: totalOmzet,
-        pengeluaran: totalKeluar,
-        saldo: totalOmzet - totalKeluar,
+        pengeluaran: effectiveKeluar,
+        saldo: totalOmzet - effectiveKeluar,
         totalProduk: prodCount || 0,
         totalBahan: bahanCount || 0,
         totalDiskon: diskonCount || 0,
@@ -165,10 +236,8 @@ export default function AdminDashboard() {
     loadDashboardAll();
   }, [activeFilter]);
 
-  const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
-
   return (
-    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
+    <div className="bg-[#F1F2F6] min-h-dvh text-[#181b2b] pb-[calc(env(safe-area-inset-bottom)+144px)] lg:pb-12 font-sans antialiased relative">
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
           <div className="flex items-center gap-2.5">
@@ -270,9 +339,9 @@ export default function AdminDashboard() {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
-            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+            <div className="bg-emerald-50/55 backdrop-blur-md rounded-2xl border border-emerald-200/70 p-3.5 shadow-2xs flex flex-col justify-between">
               <div className="flex justify-between items-center mb-1.5">
-                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">
+                <span className="text-[9px] lg:text-[10px] font-bold text-[#01a684] uppercase tracking-wider">
                   PEMASUKAN
                 </span>
                 <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">
@@ -283,18 +352,18 @@ export default function AdminDashboard() {
                 <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pemasukan)}`}
                 </div>
-                <span className="text-[9px] text-slate-500 font-medium block mt-1">
+                <span className="text-[9px] text-[#01a684] font-semibold block mt-1">
                   {dashboardData.totalTransaksi} Transaksi Berhasil
                 </span>
               </div>
             </div>
 
-            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs flex flex-col justify-between">
+            <div className="bg-amber-50/75 backdrop-blur-md rounded-2xl border border-amber-200/80 p-3.5 shadow-2xs flex flex-col justify-between">
               <div className="flex justify-between items-center mb-1.5">
-                <span className="text-[9px] lg:text-[10px] font-bold text-[#86899B] uppercase tracking-wider">
+                <span className="text-[9px] lg:text-[10px] font-bold text-amber-800 uppercase tracking-wider">
                   PENGELUARAN
                 </span>
-                <div className="w-5 h-5 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center">
+                <div className="w-5 h-5 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
                   <ArrowUpRight size={12} />
                 </div>
               </div>
@@ -302,7 +371,9 @@ export default function AdminDashboard() {
                 <div className="text-base lg:text-xl font-black text-[#181b2b] tabular-nums">
                   {loading ? '...' : `Rp ${formatRp(dashboardData.pengeluaran)}`}
                 </div>
-                <span className="text-[9px] text-slate-500 font-medium block mt-1">Pengeluaran Tercatat</span>
+                <span className="text-[9px] text-amber-800 font-semibold block mt-1">
+                  Pengeluaran Tercatat
+                </span>
               </div>
             </div>
           </div>

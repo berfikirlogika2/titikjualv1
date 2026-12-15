@@ -23,6 +23,7 @@ import OwnerDiskon from './pages/OwnerDiskon';
 import OwnerBahan from './pages/OwnerBahan';
 import OwnerProduk from './pages/OwnerProduk';
 import OwnerPengaturan from './pages/OwnerPengaturan';
+import OwnerAkun from './pages/OwnerAkun';
 import OwnerSemuaTransaksi from './pages/OwnerSemuaTransaksi';
 import OwnerEstimasiPengeluaran from './pages/OwnerEstimasiPengeluaran';
 
@@ -32,7 +33,8 @@ import AdminProduk from './pages/AdminProduk';
 import AdminBahan from './pages/AdminBahan';
 import AdminDiskon from './pages/AdminDiskon';
 import AdminTransaksi from './pages/AdminTransaksi';
-import AdminStaf from './pages/AdminStaf.jsx';
+import AdminStaf from './pages/AdminStaf';
+import AdminAkun from './pages/AdminAkun';
 
 // Halaman Kasir
 import CashierDashboard from './pages/CashierDashboard';
@@ -69,6 +71,7 @@ export default function App() {
         <Route path="/owner/bahan" element={<OwnerBahan />} />
         <Route path="/owner/produk" element={<OwnerProduk />} />
         <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
+        <Route path="/owner/akun" element={<OwnerAkun />} />
         <Route path="/owner/transaksi" element={<OwnerSemuaTransaksi />} />
         <Route path="/owner/estimasi-pengeluaran" element={<OwnerEstimasiPengeluaran />} />
 
@@ -79,7 +82,8 @@ export default function App() {
         <Route path="/admin/diskon" element={<AdminDiskon />} />
         <Route path="/admin/transaksi" element={<AdminTransaksi />} />
         <Route path="/admin/staf" element={<AdminStaf />} />
-        <Route path="/admin/pengaturan" element={<OwnerPengaturan />} />
+        <Route path="/admin/pengaturan" element={<AdminAkun />} />
+        <Route path="/admin/akun" element={<AdminAkun />} />
 
         {/* Cashier Routes */}
         <Route path="/kasir" element={<CashierDashboard />} />

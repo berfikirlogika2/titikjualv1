@@ -11,6 +11,7 @@ import {
   Clock,
   Trash2,
   Wallet,
+  Banknote,
   Phone,
   Mail,
   MapPin,
@@ -160,12 +161,18 @@ export default function OwnerStaf() {
   const [payNotesInput, setPayNotesInput] = useState('');
   const [isPaying, setIsPaying] = useState(false);
 
+  const [paySalaryData, setPaySalaryData] = useState(null);
+  const [salaryAmountInput, setSalaryAmountInput] = useState('');
+  const [salaryMethodInput, setSalaryMethodInput] = useState('Transfer');
+  const [salaryNotesInput, setSalaryNotesInput] = useState('');
+  const [isPayingSalary, setIsPayingSalary] = useState(false);
+
   const [detailStaff, setDetailStaff] = useState(null);
 
   const scrollToFormArea = (target = 'top') => {
     requestAnimationFrame(() => {
       if (target === 'save' && saveActionRef.current) {
-        saveActionRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        saveActionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       } else if (formTopRef.current) {
         formTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else if (modalScrollRef.current) {
@@ -223,7 +230,7 @@ export default function OwnerStaf() {
           .order('created_at', { ascending: true }),
         supabase
           .from('transactions')
-          .select('id, total_pay, type, cashier_name, staff_helper, notes, created_at')
+          .select('id, invoice_no, total_pay, type, cashier_name, staff_helper, notes, created_at')
           .eq('owner_id', currentOwnerId)
           .gte('created_at', firstDayOfMonth),
         supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
@@ -254,7 +261,7 @@ export default function OwnerStaf() {
 
     const salesTx = transactions.filter((t) => {
       const tipe = (t.type || 'Masuk').toLowerCase();
-      return tipe !== 'keluar' && tipe !== 'pengeluaran';
+      return tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense';
     });
 
     const matchedAllSalesTx = salesTx.filter((t) => {
@@ -302,7 +309,7 @@ export default function OwnerStaf() {
     const paidFromExpenseTx = transactions
       .filter((t) => {
         const tipe = (t.type || '').toLowerCase();
-        if (tipe !== 'keluar' && tipe !== 'pengeluaran') return false;
+        if (tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense') return false;
         const notes = (t.notes || '').toLowerCase();
         return notes.includes('komisi') && staffName && notes.includes(staffName);
       })
@@ -311,6 +318,15 @@ export default function OwnerStaf() {
     const totalPaidCommission = paidFromPayouts + paidFromExpenseTx;
     const remainingCommission = Math.max(0, grossCommission - totalPaidCommission);
     const baseSalary = Number(staff.gaji_pokok || 0);
+
+    const totalPaidSalary = transactions
+      .filter((t) => {
+        const tipe = (t.type || '').toLowerCase();
+        if (tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense') return false;
+        const notes = (t.notes || '').toLowerCase();
+        return notes.includes('gaji') && staffName && notes.includes(staffName);
+      })
+      .reduce((sum, t) => sum + Number(t.total_pay ?? 0), 0);
 
     const periodLabelMap = {
       harian: 'Harian',
@@ -335,6 +351,7 @@ export default function OwnerStaf() {
       totalPaidCommission,
       remainingCommission,
       baseSalary,
+      totalPaidSalary,
       matchedTx: matchedPeriodTx,
     };
   };
@@ -512,22 +529,30 @@ export default function OwnerStaf() {
       const staffName = payModalData.staff.full_name || payModalData.staff.username || 'Staf';
       const staffRole = (payModalData.staff.role || 'kasir').toUpperCase();
       const nowIso = new Date().toISOString();
+      const invoiceCode = `KOM-${Date.now().toString().slice(-8)}`;
+      const cleanNotes =
+        payNotesInput.trim() || `Pembayaran komisi ${staffName} (${staffRole})`;
 
-      await supabase.from('commission_payouts').insert([
+      const { error: payoutErr } = await supabase.from('commission_payouts').insert([
         {
           owner_id: ownerId,
           staff_id: payModalData.staff.id,
           staff_name: staffName,
           staff_role: staffRole,
           amount: amountToPay,
-          notes: payNotesInput.trim() || `Pembayaran komisi ${staffName} (${staffRole})`,
+          notes: `${invoiceCode} • ${cleanNotes}`,
           paid_at: nowIso,
         },
       ]);
 
+      if (payoutErr) {
+        console.warn('Payout log warning:', payoutErr.message);
+      }
+
       const { error: txErr } = await supabase.from('transactions').insert([
         {
           owner_id: ownerId,
+          invoice_no: invoiceCode,
           cashier_name: staffName,
           type: 'Keluar',
           subtotal: amountToPay,
@@ -537,7 +562,7 @@ export default function OwnerStaf() {
           amount_paid: amountToPay,
           change_amount: 0,
           payment_method: 'Transfer',
-          notes: `Komisi ${staffRole} - ${staffName}: ${payNotesInput.trim() || 'Dibayarkan'}`,
+          notes: `[Komisi] ${staffRole} - ${staffName}: ${cleanNotes}`,
           created_at: nowIso,
         },
       ]);
@@ -547,7 +572,7 @@ export default function OwnerStaf() {
       alert(
         `Komisi Rp ${formatRupiah(
           amountToPay
-        )} untuk ${staffName} berhasil dicatat sebagai pengeluaran & saldo komisi diperbarui!`
+        )} (${invoiceCode}) untuk ${staffName} berhasil dicatat sebagai pengeluaran di Laporan & Transaksi!`
       );
       setPayModalData(null);
       await fetchStaffAndSales();
@@ -555,6 +580,67 @@ export default function OwnerStaf() {
       alert('Gagal mencatat pembayaran komisi: ' + err.message);
     } finally {
       setIsPaying(false);
+    }
+  };
+
+  const handleOpenPaySalaryModal = (staff, perf) => {
+    setPaySalaryData({ staff, perf });
+    setSalaryAmountInput(formatRupiah(perf.baseSalary));
+    setSalaryMethodInput('Transfer');
+    setSalaryNotesInput(`Pembayaran gaji pokok ${staff.full_name || staff.username}`);
+  };
+
+  const handleConfirmPaySalary = async (e) => {
+    e.preventDefault();
+    if (!paySalaryData) return;
+
+    const amountToPay = parseRupiah(salaryAmountInput);
+    if (amountToPay <= 0) {
+      alert('Masukkan nominal gaji yang dibayarkan!');
+      return;
+    }
+
+    setIsPayingSalary(true);
+    try {
+      const ownerId = await getActiveOwnerId();
+      const staffName = paySalaryData.staff.full_name || paySalaryData.staff.username || 'Staf';
+      const staffRole = (paySalaryData.staff.role || 'kasir').toUpperCase();
+      const nowIso = new Date().toISOString();
+      const invoiceCode = `GJ-${Date.now().toString().slice(-8)}`;
+      const cleanNotes =
+        salaryNotesInput.trim() || `Pembayaran gaji pokok ${staffName} (${staffRole})`;
+
+      const { error: txErr } = await supabase.from('transactions').insert([
+        {
+          owner_id: ownerId,
+          invoice_no: invoiceCode,
+          cashier_name: staffName,
+          type: 'Keluar',
+          subtotal: amountToPay,
+          tax: 0,
+          discount: 0,
+          total_pay: amountToPay,
+          amount_paid: amountToPay,
+          change_amount: 0,
+          payment_method: salaryMethodInput || 'Transfer',
+          notes: `[Gaji] ${staffRole} - ${staffName}: ${cleanNotes}`,
+          created_at: nowIso,
+        },
+      ]);
+
+      if (txErr) throw txErr;
+
+      alert(
+        `Gaji Rp ${formatRupiah(
+          amountToPay
+        )} (${invoiceCode}) untuk ${staffName} berhasil dicatat sebagai pengeluaran di Rekap Transaksi & Laporan!`
+      );
+      setPaySalaryData(null);
+      await fetchStaffAndSales();
+    } catch (err) {
+      alert('Gagal mencatat pembayaran gaji: ' + err.message);
+    } finally {
+      setIsPayingSalary(false);
     }
   };
 
@@ -570,8 +656,8 @@ export default function OwnerStaf() {
   };
 
   return (
-    <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-44 lg:pb-12 font-sans antialiased">
-      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10">
+    <div className="bg-[#F1F2F6] min-h-dvh text-[#181b2b] pb-[calc(env(safe-area-inset-bottom)+112px)] lg:pb-12 font-sans antialiased">
+      <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between max-w-7xl mx-auto">
           <button
             type="button"
@@ -587,7 +673,7 @@ export default function OwnerStaf() {
         </div>
       </header>
 
-      <main className="p-3 lg:p-8 pb-44 lg:pb-12 max-w-7xl mx-auto flex flex-col gap-4 lg:gap-6">
+      <main className="p-3 lg:p-8 max-w-7xl mx-auto flex flex-col gap-4 lg:gap-6">
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-2">
           <span className="text-[10px] lg:text-xs font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1.5">
             <TrendingUp size={13} /> GAJI POKOK &amp; KOMISI OPSIONAL PER ROLE
@@ -596,7 +682,7 @@ export default function OwnerStaf() {
             Skema Gaji Pokok, Komisi Role &amp; Data Karyawan
           </h2>
           <p className="text-xs text-slate-300 max-w-2xl">
-            Atur gaji pokok, hak komisi per staf/role (berhak atau tidak berhak komisi), target &amp; persentase komisi harian/mingguan/bulanan, serta pencatatan pembayaran komisi.
+            Atur gaji pokok, hak komisi per staf/role, target &amp; persentase komisi, serta pencatatan pembayaran gaji &amp; komisi yang otomatis masuk ke pengeluaran transaksi &amp; laporan.
           </p>
         </div>
 
@@ -618,7 +704,7 @@ export default function OwnerStaf() {
             Belum ada data staf terdaftar.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-10">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {staffList.map((staff) => {
               const name = staff.full_name || staff.username || 'Anggota Tim';
               const role = (staff.role || 'kasir').toUpperCase();
@@ -659,6 +745,11 @@ export default function OwnerStaf() {
                                 : 'Tanpa Komisi'}
                             </span>
                           </p>
+                          {perf.totalPaidSalary > 0 && (
+                            <span className="text-[10px] text-emerald-700 font-semibold block mt-0.5">
+                              Gaji Dibayar Bulan Ini: Rp {formatRupiah(perf.totalPaidSalary)}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -790,7 +881,7 @@ export default function OwnerStaf() {
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
+                  <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <span className="text-[10px] font-bold uppercase text-gray-400 block">
                         SISA KOMISI TERAKUMULASI:
@@ -805,7 +896,16 @@ export default function OwnerStaf() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {perf.baseSalary > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPaySalaryModal(staff, perf)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#181b2b] hover:opacity-95 text-white font-bold text-[11px] border-0 cursor-pointer flex items-center gap-1"
+                        >
+                          <Banknote size={12} /> Gaji
+                        </button>
+                      )}
                       {perf.remainingCommission > 0 && (
                         <button
                           type="button"
@@ -832,10 +932,10 @@ export default function OwnerStaf() {
       </main>
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-4 pb-44 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div
             ref={modalScrollRef}
-            className="bg-white rounded-3xl max-w-md w-full p-5 pb-28 shadow-2xl space-y-4 my-auto max-h-[85vh] overflow-y-auto scroll-smooth"
+            className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4 my-auto max-h-[90dvh] overflow-y-auto scroll-smooth pb-8"
           >
             <div
               ref={formTopRef}
@@ -853,7 +953,7 @@ export default function OwnerStaf() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveStaff} className="space-y-3 text-xs pb-12">
+            <form onSubmit={handleSaveStaff} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
@@ -901,6 +1001,7 @@ export default function OwnerStaf() {
                 </label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   value={formGajiPokok}
                   onChange={(e) => setFormGajiPokok(formatRupiah(e.target.value))}
                   placeholder="3.000.000"
@@ -952,6 +1053,7 @@ export default function OwnerStaf() {
                         </label>
                         <input
                           type="text"
+                          inputMode="numeric"
                           value={formTargetOmzet}
                           onChange={(e) => setFormTargetOmzet(formatRupiah(e.target.value))}
                           placeholder="200.000"
@@ -1078,19 +1180,19 @@ export default function OwnerStaf() {
 
               <div
                 ref={saveActionRef}
-                className="flex gap-2 pt-3 sticky bottom-0 bg-white py-2 border-t border-gray-100"
+                className="flex gap-2 pt-3 sticky bottom-0 bg-white py-2.5 border-t border-gray-100 z-10"
               >
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl border border-gray-200 bg-white font-bold cursor-pointer"
+                  className="flex-1 py-3 rounded-xl border border-gray-200 bg-white font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="flex-1 py-2.5 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
+                  className="flex-1 py-3 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
                 >
                   {isSaving ? 'Menyimpan...' : 'Simpan Data'}
                 </button>
@@ -1100,9 +1202,97 @@ export default function OwnerStaf() {
         </div>
       )}
 
+      {paySalaryData && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8">
+            <div className="flex justify-between items-center border-b border-gray-100 pb-3">
+              <h3 className="text-sm font-bold text-[#181b2b]">Catat Pembayaran Gaji</h3>
+              <button
+                type="button"
+                onClick={() => setPaySalaryData(null)}
+                className="bg-transparent border-0 text-gray-400 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmPaySalary} className="space-y-3 text-xs">
+              <div className="bg-gray-50 rounded-xl p-3">
+                <span className="text-[10px] text-gray-500 block">Staf / Role</span>
+                <strong className="text-sm text-[#181b2b]">
+                  {paySalaryData.staff.full_name || paySalaryData.staff.username} (
+                  {(paySalaryData.staff.role || 'kasir').toUpperCase()})
+                </strong>
+                <span className="text-[11px] text-gray-600 font-bold block mt-1">
+                  Gaji Pokok Terdaftar: Rp {formatRupiah(paySalaryData.perf.baseSalary)}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                  Nominal Gaji Dibayarkan (Rp)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={salaryAmountInput}
+                  onChange={(e) => setSalaryAmountInput(formatRupiah(e.target.value))}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-extrabold outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                  Metode Pembayaran
+                </label>
+                <select
+                  value={salaryMethodInput}
+                  onChange={(e) => setSalaryMethodInput(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-bold outline-none"
+                >
+                  <option value="Transfer">Transfer</option>
+                  <option value="Tunai">Tunai</option>
+                  <option value="E-Wallet">E-Wallet</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
+                  Keterangan Pengeluaran Gaji
+                </label>
+                <input
+                  type="text"
+                  value={salaryNotesInput}
+                  onChange={(e) => setSalaryNotesInput(e.target.value)}
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPaySalaryData(null)}
+                  className="flex-1 py-3 rounded-xl border border-gray-200 bg-white font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isPayingSalary}
+                  className="flex-1 py-3 rounded-xl bg-[#181b2b] text-white font-bold border-0 cursor-pointer"
+                >
+                  {isPayingSalary ? 'Memproses...' : 'Bayar & Catat Keluar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {payModalData && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pb-44">
-          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-5 shadow-2xl space-y-4 my-auto max-h-[90dvh] overflow-y-auto pb-8">
             <div className="flex justify-between items-center border-b border-gray-100 pb-3">
               <h3 className="text-sm font-bold text-[#181b2b]">Catat Pembayaran Komisi</h3>
               <button
@@ -1132,6 +1322,7 @@ export default function OwnerStaf() {
                 </label>
                 <input
                   type="text"
+                  inputMode="numeric"
                   value={payAmountInput}
                   onChange={(e) => setPayAmountInput(formatRupiah(e.target.value))}
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-extrabold outline-none"
@@ -1155,14 +1346,14 @@ export default function OwnerStaf() {
                 <button
                   type="button"
                   onClick={() => setPayModalData(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-gray-200 bg-white font-bold cursor-pointer"
+                  className="flex-1 py-3 rounded-xl border border-gray-200 bg-white font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isPaying}
-                  className="flex-1 py-2.5 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
+                  className="flex-1 py-3 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
                 >
                   {isPaying ? 'Memproses...' : 'Bayar & Catat Keluar'}
                 </button>
@@ -1173,8 +1364,8 @@ export default function OwnerStaf() {
       )}
 
       {detailStaff && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 pb-44">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3 max-h-[85vh] flex flex-col">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3 max-h-[85dvh] flex flex-col">
             <div className="flex justify-between items-center border-b border-gray-100 pb-2.5">
               <div>
                 <h3 className="text-sm font-bold text-[#181b2b]">
@@ -1222,7 +1413,9 @@ export default function OwnerStaf() {
                     className="p-2.5 rounded-xl bg-gray-50 border border-gray-100 flex justify-between items-center text-xs"
                   >
                     <div>
-                      <span className="font-bold text-gray-800 block">TRX-{idx + 1}</span>
+                      <span className="font-bold text-gray-800 block">
+                        {t.invoice_no || `TRX-${idx + 1}`}
+                      </span>
                       <span className="text-[10px] text-gray-500">
                         {new Date(t.created_at).toLocaleDateString('id-ID', {
                           day: '2-digit',
