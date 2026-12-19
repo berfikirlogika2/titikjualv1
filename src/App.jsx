@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import RequireRole from './RequireRole';
 
 // Halaman Autentikasi & Registrasi
 import Login from './pages/Login';
@@ -60,38 +61,44 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
 
         {/* Owner Routes */}
-        <Route path="/owner-dashboard" element={<OwnerDashboardPage />} />
-        <Route path="/owner/laporan" element={<OwnerLaporan />} />
-        <Route path="/owner/pajak" element={<OwnerPajak />} />
-        <Route path="/owner/staf" element={<OwnerStaf />} />
-        <Route path="/owner/staf/detail/:id" element={<OwnerStafDetail />} />
-        <Route path="/owner/register-staff" element={<OwnerRegisterStaff />} />
-        <Route path="/owner/register-akun" element={<OwnerRegisterAkun />} />
-        <Route path="/owner/diskon" element={<OwnerDiskon />} />
-        <Route path="/owner/bahan" element={<OwnerBahan />} />
-        <Route path="/owner/produk" element={<OwnerProduk />} />
-        <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
-        <Route path="/owner/akun" element={<OwnerAkun />} />
-        <Route path="/owner/transaksi" element={<OwnerSemuaTransaksi />} />
-        <Route path="/owner/estimasi-pengeluaran" element={<OwnerEstimasiPengeluaran />} />
+        <Route element={<RequireRole role="owner" />}>
+          <Route path="/owner-dashboard" element={<OwnerDashboardPage />} />
+          <Route path="/owner/laporan" element={<OwnerLaporan />} />
+          <Route path="/owner/pajak" element={<OwnerPajak />} />
+          <Route path="/owner/staf" element={<OwnerStaf />} />
+          <Route path="/owner/staf/detail/:id" element={<OwnerStafDetail />} />
+          <Route path="/owner/register-staff" element={<OwnerRegisterStaff />} />
+          <Route path="/owner/register-akun" element={<OwnerRegisterAkun />} />
+          <Route path="/owner/diskon" element={<OwnerDiskon />} />
+          <Route path="/owner/bahan" element={<OwnerBahan />} />
+          <Route path="/owner/produk" element={<OwnerProduk />} />
+          <Route path="/owner/pengaturan" element={<OwnerPengaturan />} />
+          <Route path="/owner/akun" element={<OwnerAkun />} />
+          <Route path="/owner/transaksi" element={<OwnerSemuaTransaksi />} />
+          <Route path="/owner/estimasi-pengeluaran" element={<OwnerEstimasiPengeluaran />} />
+        </Route>
 
         {/* Admin Routes */}
-        <Route path="/admin-dashboard" element={<AdminDashboard />} />
-        <Route path="/admin/produk" element={<AdminProduk />} />
-        <Route path="/admin/bahan" element={<AdminBahan />} />
-        <Route path="/admin/diskon" element={<AdminDiskon />} />
-        <Route path="/admin/transaksi" element={<AdminTransaksi />} />
-        <Route path="/admin/staf" element={<AdminStaf />} />
-        <Route path="/admin/pengaturan" element={<AdminAkun />} />
-        <Route path="/admin/akun" element={<AdminAkun />} />
+        <Route element={<RequireRole role="admin" />}>
+          <Route path="/admin-dashboard" element={<AdminDashboard />} />
+          <Route path="/admin/produk" element={<AdminProduk />} />
+          <Route path="/admin/bahan" element={<AdminBahan />} />
+          <Route path="/admin/diskon" element={<AdminDiskon />} />
+          <Route path="/admin/transaksi" element={<AdminTransaksi />} />
+          <Route path="/admin/staf" element={<AdminStaf />} />
+          <Route path="/admin/pengaturan" element={<AdminAkun />} />
+          <Route path="/admin/akun" element={<AdminAkun />} />
+        </Route>
 
         {/* Cashier Routes */}
-        <Route path="/kasir" element={<CashierDashboard />} />
-        <Route path="/kasir/pesanan" element={<CashierPesanan />} />
-        <Route path="/kasir/stok" element={<CashierStok />} />
-        <Route path="/kasir/transaksi" element={<CashierTransaksi />} />
-        <Route path="/kasir/diskon" element={<CashierDiskon />} />
-        <Route path="/kasir/pengaturan" element={<CashierPengaturan />} />
+        <Route element={<RequireRole role="kasir" />}>
+          <Route path="/kasir" element={<CashierDashboard />} />
+          <Route path="/kasir/pesanan" element={<CashierPesanan />} />
+          <Route path="/kasir/stok" element={<CashierStok />} />
+          <Route path="/kasir/transaksi" element={<CashierTransaksi />} />
+          <Route path="/kasir/diskon" element={<CashierDiskon />} />
+          <Route path="/kasir/pengaturan" element={<CashierPengaturan />} />
+        </Route>
 
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/login" replace />} />

@@ -72,25 +72,22 @@ function Register() {
         subscription_status: 'inactive',
       };
 
-      sessionStorage.setItem('pendingRegistration', JSON.stringify(payload));
-      localStorage.setItem('regEmail', payload.email);
-
-      const { error: otpError } = await supabase.auth.signInWithOtp({
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
         email: payload.email,
+        password: formData.password,
         options: {
-          shouldCreateUser: true,
           data: { owner_id: customOwnerId },
         },
       });
-
-      if (otpError) {
-        console.error('Gagal mengirim kode verifikasi:', otpError.message);
-        sessionStorage.removeItem('registrationOtpSent');
-        alert('Pendaftaran belum diverifikasi. Kode tidak terkirim; Anda dapat mencoba mengirim ulang di halaman verifikasi.');
-      } else {
-        sessionStorage.setItem('registrationOtpSent', 'true');
-        alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
+      if (signUpError) throw signUpError;
+      if (!signUpData.user?.id || signUpData.user.identities?.length === 0) {
+        throw new Error('Email sudah terdaftar atau akun autentikasi gagal dibuat.');
       }
+
+      sessionStorage.setItem('pendingRegistration', JSON.stringify(payload));
+      sessionStorage.setItem('registrationOtpSent', 'true');
+      localStorage.setItem('regEmail', payload.email);
+      alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
 
       navigate('/register-otp');
     } catch (error) {

@@ -48,13 +48,7 @@ function RegisterOTP() {
     setErrorMessage('');
     try {
       const registration = getPendingRegistration();
-      const { error } = await supabase.auth.signInWithOtp({
-        email: registration.email,
-        options: {
-          shouldCreateUser: true,
-          data: { owner_id: registration.owner_id },
-        },
-      });
+      const { error } = await supabase.auth.resend({ type: 'signup', email: registration.email });
       if (error) throw error;
 
       setOtpSent(true);
@@ -83,7 +77,7 @@ function RegisterOTP() {
         const { data: verificationData, error: verificationError } = await supabase.auth.verifyOtp({
           email: userEmail,
           token: verificationCode.trim(),
-          type: 'email',
+          type: 'signup',
         });
         if (verificationError) throw verificationError;
         verifiedUser = verificationData.user;

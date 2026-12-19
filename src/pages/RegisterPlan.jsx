@@ -27,19 +27,20 @@ function RegisterPlan() {
 
   const handleNext = async () => {
     const calculatedPrice = getCalculatedPrice(selectedPlan);
+    let authenticatedUser;
 
     try {
       const {
         data: { user },
         error: userError,
       } = await supabase.auth.getUser();
-      const registeredProfileId = localStorage.getItem('regProfileId');
       if (userError) throw userError;
-      if (!user?.email_confirmed_at || registeredProfileId !== user.id) {
+      if (!user?.email_confirmed_at) {
         alert('Verifikasi email diperlukan sebelum memilih paket.');
         navigate('/register');
         return;
       }
+      authenticatedUser = user;
     } catch (err) {
       console.error('Gagal memeriksa verifikasi email:', err.message);
       alert('Status verifikasi email tidak dapat diperiksa. Silakan coba lagi.');
@@ -52,50 +53,21 @@ function RegisterPlan() {
     localStorage.setItem('totalPrice', String(calculatedPrice));
 
     try {
-      const daysToAdd =
-        selectedPlan === 'free_trial' ? 14 : billingCycle === 'yearly' ? 365 : 30;
-      const expiryDate = new Date();
-      expiryDate.setDate(expiryDate.getDate() + daysToAdd);
-
       const updatePayload = {
         subscription_plan: selectedPlan,
         billing_cycle: billingCycle,
-        subscription_status: selectedPlan === 'free_trial' ? 'active' : 'pending_payment',
-        subscription_expires_at: expiryDate.toISOString(),
+        subscription_status: selectedPlan === 'free_trial' ? 'inactive' : 'pending_payment',
       };
 
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (user) {
-        const { error: updateError } = await supabase
-          .from('profiles')
-          .update(updatePayload)
-          .eq('id', user.id);
-
-        if (updateError) {
-          console.error(updateError.message);
-        }
-      } else {
-        const regProfileId = localStorage.getItem('regProfileId');
-        const activeUserId = localStorage.getItem('active_user_id');
-        const ownerId = localStorage.getItem('owner_id');
-
-        if (regProfileId) {
-          await supabase.from('profiles').update(updatePayload).eq('id', regProfileId);
-        } else if (activeUserId) {
-          await supabase.from('profiles').update(updatePayload).eq('id', activeUserId);
-        } else if (ownerId) {
-          await supabase
-            .from('profiles')
-            .update(updatePayload)
-            .eq('owner_id', ownerId)
-            .eq('role', 'owner');
-        }
-      }
+      const { error: updateError } = await supabase
+        .from('profiles')
+        .update(updatePayload)
+        .eq('id', authenticatedUser.id);
+      if (updateError) throw updateError;
     } catch (err) {
-      console.error(err);
+      console.error('Gagal menyimpan pilihan paket:', err);
+      alert('Pilihan paket gagal disimpan. Silakan coba lagi.');
+      return;
     } finally {
       setLoading(false);
     }

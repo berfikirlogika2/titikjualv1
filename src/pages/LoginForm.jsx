@@ -45,7 +45,34 @@ function LoginForm() {
         throw new Error('Username atau kata sandi salah!');
       }
 
-      const normalizedRole = String(data.role || 'kasir').trim().toLowerCase();
+      const normalizedRole = String(data.role || '').trim().toLowerCase();
+      if (!['owner', 'admin', 'kasir'].includes(normalizedRole)) {
+        throw new Error('Peran akun ini tidak memiliki akses untuk masuk ke aplikasi.');
+      }
+
+      let authSessionEstablished = false;
+      if (data.email) {
+        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+          email: data.email,
+          password,
+        });
+
+        authSessionEstablished = !authError && authData.user?.id === data.id;
+        if (!authSessionEstablished) {
+          const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
+          if (sessionData.session) {
+            const { error: signOutError } = await supabase.auth.signOut();
+            if (signOutError) throw signOutError;
+          }
+          console.warn(
+            'Kredensial profil valid, tetapi sesi Supabase Auth tidak tersedia; menggunakan kompatibilitas login lama.'
+          );
+        }
+      } else {
+        console.warn('Akun lama tidak memiliki email; sesi Supabase Auth tidak dapat dibuat.');
+      }
+
       const displayName = data.full_name || data.nama || data.username;
 
       const sessionPayload = {
@@ -76,7 +103,18 @@ function LoginForm() {
       if (data.phone) localStorage.setItem('user_phone', data.phone);
       if (data.owner_id) localStorage.setItem('owner_id', data.owner_id);
 
+      if (!authSessionEstablished) {
+        alert(
+          'Login berhasil dengan kompatibilitas akun lama. Sesi Supabase Auth tidak aktif; akses data tetap harus dibatasi oleh policy Supabase.'
+        );
+      }
+
       if (normalizedRole === 'owner' && data.subscription_status !== 'active') {
+        if (data.subscription_plan === 'free_trial') {
+          alert('Permintaan uji coba Anda menunggu konfirmasi aktivasi dari server.');
+          navigate('/register-success');
+          return;
+        }
         alert('Akun Anda belum memiliki langganan aktif. Silakan selesaikan pembayaran terlebih dahulu.');
         navigate('/register-payment');
         return;

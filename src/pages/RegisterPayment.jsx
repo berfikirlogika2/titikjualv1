@@ -18,7 +18,6 @@ function RegisterPayment() {
   useEffect(() => {
     const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
     const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
-    const savedPrice = localStorage.getItem('totalPrice');
 
     let planName = 'Paket Growth';
     let defaultPrice = 250000;
@@ -38,7 +37,7 @@ function RegisterPayment() {
       name: planName,
       key: savedPlan,
       cycle: savedCycle,
-      price: savedPrice ? Number(savedPrice) : defaultPrice,
+      price: defaultPrice,
     });
 
     let active = true;
@@ -63,27 +62,35 @@ function RegisterPayment() {
 
     setLoading(true);
     try {
-      const ownerId =
-        localStorage.getItem('owner_id') ||
-        localStorage.getItem('active_user_id') ||
-        `toko_${Math.floor(100 + Math.random() * 900)}`;
-      const registeredEmail = localStorage.getItem('regEmail') || 'owner@titikjual.com';
-      const ownerName =
-        localStorage.getItem('active_name') ||
-        localStorage.getItem('nama_lengkap') ||
-        'Owner Titik Jual';
+      if (!['starter', 'growth', 'enterprise', 'pro'].includes(planDetails.key)) {
+        throw new Error('Paket yang dipilih tidak valid. Silakan pilih paket kembali.');
+      }
+      if (!['monthly', 'yearly'].includes(planDetails.cycle)) {
+        throw new Error('Periode tagihan tidak valid. Silakan pilih paket kembali.');
+      }
+
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!user?.id || !user.email) {
+        throw new Error('Sesi akun tidak tersedia. Silakan login kembali sebelum membayar.');
+      }
 
       const currentUser = {
-        id: ownerId,
-        email: registeredEmail,
-        full_name: ownerName,
-        phone: '081234567890',
+        id: user.id,
+        email: user.email,
+        full_name: user.user_metadata?.full_name || 'Owner Titik Jual',
+        phone: user.user_metadata?.phone || '',
       };
 
       const uniqueOrderId = `TITIKJUAL-${currentUser.id}-${Date.now()}`;
 
       const data = await createMidtransTransaction({
         order_id: uniqueOrderId,
+        plan_key: planDetails.key,
+        billing_cycle: planDetails.cycle,
         gross_amount: planDetails.price,
         item_details: {
           id: planDetails.key,
@@ -104,49 +111,7 @@ function RegisterPayment() {
       }
 
       window.snap.pay(snapToken, {
-        onSuccess: async function (result) {
-          localStorage.setItem('paymentResult', JSON.stringify(result));
-
-          try {
-            const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
-            const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
-
-            const daysToAdd = savedCycle === 'yearly' ? 365 : 30;
-            const expiryDate = new Date();
-            expiryDate.setDate(expiryDate.getDate() + daysToAdd);
-
-            const updatePayload = {
-              subscription_plan: savedPlan,
-              billing_cycle: savedCycle,
-              subscription_status: 'active',
-              subscription_expires_at: expiryDate.toISOString(),
-              last_payment_id: result.transaction_id || uniqueOrderId,
-            };
-
-            const {
-              data: { user },
-            } = await supabase.auth.getUser();
-            const regProfileId = localStorage.getItem('regProfileId');
-            const activeUserId = localStorage.getItem('active_user_id');
-            const storedOwnerId = localStorage.getItem('owner_id');
-
-            if (user) {
-              await supabase.from('profiles').update(updatePayload).eq('id', user.id);
-            } else if (regProfileId) {
-              await supabase.from('profiles').update(updatePayload).eq('id', regProfileId);
-            } else if (activeUserId) {
-              await supabase.from('profiles').update(updatePayload).eq('id', activeUserId);
-            } else if (storedOwnerId) {
-              await supabase
-                .from('profiles')
-                .update(updatePayload)
-                .eq('owner_id', storedOwnerId)
-                .eq('role', 'owner');
-            }
-          } catch (dbErr) {
-            console.error('Gagal memperbarui status database setelah pembayaran:', dbErr);
-          }
-
+        onSuccess: function () {
           navigate('/register-success');
         },
         onPending: function (result) {
@@ -199,7 +164,7 @@ function RegisterPayment() {
                 Konfirmasi &amp; Pembayaran
               </h1>
               <p className="text-xs text-[#86899B] mt-1.5 leading-relaxed">
-                Selesaikan pembayaran langganan Anda untuk mengaktifkan sistem kasir Titik Jual.
+                Selesaikan pembayaran langganan Anda. Status akun akan aktif setelah pembayaran diverifikasi oleh server.
               </p>
             </div>
 
