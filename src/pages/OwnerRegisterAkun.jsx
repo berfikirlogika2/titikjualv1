@@ -27,10 +27,8 @@ export default function OwnerRegisterAkun() {
   const [createdCredentials, setCreatedCredentials] = useState(null);
 
   const getOwnerId = () => {
-    let activeOwner = localStorage.getItem('owner_id');
-    if (!activeOwner) {
-      activeOwner = 'toko_123'; // Fallback aman jika sesi belum tersimpan
-    }
+    const activeOwner = location.state?.ownerId || localStorage.getItem('owner_id');
+    if (!activeOwner) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
     return activeOwner;
   };
 

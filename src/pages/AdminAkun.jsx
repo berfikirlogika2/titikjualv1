@@ -52,13 +52,13 @@ const getActiveOwnerId = async () => {
     }
   }
 
-  return 'toko_123';
+  throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
 };
 
 export default function AdminAkun() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [ownerId, setOwnerId] = useState('toko_123');
+  const [ownerId, setOwnerId] = useState('');
   const [authUserId, setAuthUserId] = useState(null);
   const [profileRowId, setProfileRowId] = useState(null);
 

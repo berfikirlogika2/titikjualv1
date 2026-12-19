@@ -59,7 +59,7 @@ export default function OwnerPajak() {
       return session.user.id;
     }
 
-    return 'toko_123';
+    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
   };
 
   const resolveTaxOwnerUuid = async () => {

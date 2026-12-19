@@ -57,11 +57,9 @@ function Register() {
         formData.namaToko.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'toko';
       const randomThreeDigits = Math.floor(100 + Math.random() * 900);
       const customOwnerId = `${cleanStoreName}_${randomThreeDigits}`;
-      const profileId = crypto.randomUUID();
       const securePassword = await hashPassword(formData.password);
 
       const payload = {
-        id: profileId,
         owner_id: customOwnerId,
         store_name: formData.namaToko.trim(),
         full_name: formData.fullName.trim(),
@@ -74,20 +72,27 @@ function Register() {
         subscription_status: 'inactive',
       };
 
-      const { error } = await supabase.from('profiles').insert([payload]);
-      if (error) throw error;
+      sessionStorage.setItem('pendingRegistration', JSON.stringify(payload));
+      localStorage.setItem('regEmail', payload.email);
 
-      localStorage.setItem('owner_id', customOwnerId);
-      localStorage.setItem('regProfileId', profileId);
-      localStorage.setItem('regEmail', formData.email.trim());
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: payload.email,
+        options: {
+          shouldCreateUser: true,
+          data: { owner_id: customOwnerId },
+        },
+      });
 
-      localStorage.setItem('active_user_id', profileId);
-      localStorage.setItem('active_role', 'owner');
-      localStorage.setItem('active_name', formData.fullName.trim());
-      localStorage.setItem('active_username', formData.username.trim());
+      if (otpError) {
+        console.error('Gagal mengirim kode verifikasi:', otpError.message);
+        sessionStorage.removeItem('registrationOtpSent');
+        alert('Pendaftaran belum diverifikasi. Kode tidak terkirim; Anda dapat mencoba mengirim ulang di halaman verifikasi.');
+      } else {
+        sessionStorage.setItem('registrationOtpSent', 'true');
+        alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
+      }
 
-      alert('Pendaftaran berhasil! Silakan pilih paket langganan Anda.');
-      navigate('/register-plan');
+      navigate('/register-otp');
     } catch (error) {
       console.error('Gagal Mendaftar:', error.message);
       alert('Gagal Mendaftar: ' + error.message);

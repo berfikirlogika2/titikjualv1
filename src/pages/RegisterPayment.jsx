@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
-import { createMidtransTransaction } from '../midtransService';
+import { createMidtransTransaction, loadMidtransSnap } from '../midtransService';
 
 function RegisterPayment() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [snapReady, setSnapReady] = useState(false);
+  const [snapLoadError, setSnapLoadError] = useState('');
   const [planDetails, setPlanDetails] = useState({
     name: 'Paket Growth',
     key: 'growth',
@@ -39,19 +41,26 @@ function RegisterPayment() {
       price: savedPrice ? Number(savedPrice) : defaultPrice,
     });
 
-    const midtransScriptUrl = 'https://app.sandbox.midtrans.com/snap/snap.js';
-    const myClientKey = 'Mid-client-QYOPB6cvl1hbPgMW';
+    let active = true;
+    loadMidtransSnap()
+      .then(() => {
+        if (active) setSnapReady(true);
+      })
+      .catch((err) => {
+        if (active) setSnapLoadError(err.message);
+      });
 
-    if (!document.getElementById('midtrans-script')) {
-      const script = document.createElement('script');
-      script.id = 'midtrans-script';
-      script.src = midtransScriptUrl;
-      script.setAttribute('data-client-key', myClientKey);
-      document.body.appendChild(script);
-    }
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handlePay = async () => {
+    if (!snapReady || !window.snap) {
+      alert(snapLoadError || 'Layanan pembayaran Midtrans belum siap.');
+      return;
+    }
+
     setLoading(true);
     try {
       const ownerId =
@@ -264,6 +273,11 @@ function RegisterPayment() {
                 </p>
               </div>
             </div>
+            {snapLoadError && (
+              <p className="text-xs text-red-600 mb-4" role="alert">
+                Pembayaran belum tersedia: {snapLoadError}
+              </p>
+            )}
 
             <div className="flex items-center gap-3">
               <button
@@ -277,10 +291,10 @@ function RegisterPayment() {
               <button
                 type="button"
                 onClick={handlePay}
-                disabled={loading}
+                disabled={loading || !snapReady}
                 className="flex-1 py-3.5 px-4 rounded-xl bg-[#01A684] hover:bg-[#008769] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.98] cursor-pointer border-0 disabled:opacity-50"
               >
-                <span>{loading ? 'Memproses...' : 'Bayar Sekarang'}</span>
+                <span>{loading ? 'Memproses...' : snapReady ? 'Bayar Sekarang' : 'Menyiapkan Pembayaran...'}</span>
                 <span className="material-symbols-outlined text-[18px]">lock</span>
               </button>
             </div>

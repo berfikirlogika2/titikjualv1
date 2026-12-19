@@ -13,17 +13,13 @@ export default function OwnerRegisterStaff() {
   const [jabatan, setJabatan] = useState('staff'); // 'staff', 'kasir', 'admin'
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const getOwnerId = () => {
-    let activeOwner = localStorage.getItem('owner_id');
-    if (!activeOwner) {
-      activeOwner = 'toko_123';
-    }
-    return activeOwner;
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const currentOwnerId = getOwnerId();
+    const currentOwnerId = localStorage.getItem('owner_id');
+    if (!currentOwnerId) {
+      alert('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+      return;
+    }
 
     // Jika Kasir atau Admin, arahkan ke halaman pembuatan akun khusus kredensial
     if (jabatan === 'kasir' || jabatan === 'admin') {

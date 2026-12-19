@@ -40,7 +40,7 @@ export default function OwnerSemuaTransaksi() {
         return prof.owner_id;
       }
     }
-    return 'toko_123';
+    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
   };
 
   const fetchAllTransactions = async () => {

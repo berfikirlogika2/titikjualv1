@@ -43,7 +43,7 @@ export default function CashierDiskon() {
         return prof.owner_id;
       }
     }
-    return 'toko_123';
+    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
   };
 
   const fetchDiscounts = async () => {

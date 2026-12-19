@@ -284,7 +284,7 @@ export default function CashierPesanan() {
     }
   });
 
-  const ownerId = stateData.ownerId || localStorage.getItem('owner_id') || 'toko_123';
+  const ownerId = stateData.ownerId || localStorage.getItem('owner_id') || '';
   const cashierName = stateData.cashierName || localStorage.getItem('nama_lengkap') || 'Kasir';
 
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
@@ -318,6 +318,8 @@ export default function CashierPesanan() {
   useEffect(() => {
     const loadStoreConfig = async () => {
       try {
+        if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+
         const [{ data: discData }, { data: taxData }, { data: storeData }] = await Promise.all([
           supabase.from('discounts').select('*').eq('owner_id', ownerId).eq('status', 'aktif'),
           supabase.from('tax_settings').select('*').eq('owner_id', ownerId).maybeSingle(),
@@ -372,25 +374,33 @@ export default function CashierPesanan() {
 
   const deductInventory = async () => {
     try {
-      const [{ data: dbProducts }, { data: dbIngredients }] = await Promise.all([
+      const [
+        { data: dbProducts, error: productsError },
+        { data: dbIngredients, error: ingredientsError },
+      ] = await Promise.all([
         supabase.from('products').select('*').eq('owner_id', ownerId),
         supabase.from('ingredients').select('*').eq('owner_id', ownerId),
       ]);
 
+      if (productsError) throw productsError;
+      if (ingredientsError) throw ingredientsError;
+
       const prodMap = new Map((dbProducts || []).map((p) => [String(p.id), p]));
+      const manualDeductions = new Map();
       const ingredientDeductions = new Map();
 
       for (const item of cart) {
         const prod = prodMap.get(String(item.id));
-        if (!prod) continue;
+        if (!prod) {
+          throw new Error(`Produk "${item.cartItemName || item.name}" tidak ditemukan untuk toko ini.`);
+        }
 
         const qtySold = Number(item.qty || 1);
         const stockType = prod.tipe_stok || 'manual';
 
         if (stockType === 'manual') {
-          const currentManual = Number(prod.stok_manual ?? prod.stok ?? 0);
-          const newManual = Math.max(0, currentManual - qtySold);
-          await supabase.from('products').update({ stok_manual: newManual }).eq('id', prod.id);
+          const productId = String(prod.id);
+          manualDeductions.set(productId, (manualDeductions.get(productId) || 0) + qtySold);
         } else if (stockType === 'bahan') {
           let activeRecipe = [];
           let variants = prod.varian || [];
@@ -424,7 +434,9 @@ export default function CashierPesanan() {
           for (const r of activeRecipe) {
             const bId = String(r.bahanId);
             const ingObj = (dbIngredients || []).find((ing) => String(ing.id) === bId);
-            if (!ingObj) continue;
+            if (!ingObj) {
+              throw new Error(`Bahan baku untuk produk "${item.cartItemName || item.name}" tidak ditemukan.`);
+            }
 
             const singlePortionWarehouse = convertToWarehouseUnit(r.qty, r.satuan, ingObj.satuan);
             const totalDeduct = singlePortionWarehouse * qtySold;
@@ -433,18 +445,46 @@ export default function CashierPesanan() {
         }
       }
 
+      for (const [productId, deductQty] of manualDeductions.entries()) {
+        const prod = prodMap.get(productId);
+        const currentManual = Number(prod.stok_manual ?? prod.stok ?? 0);
+        const newManual = Math.max(0, currentManual - deductQty);
+        const { error } = await supabase
+          .from('products')
+          .update({ stok_manual: newManual })
+          .eq('id', prod.id)
+          .eq('owner_id', ownerId)
+          .select('id')
+          .single();
+        if (error) throw error;
+      }
+
       for (const [bId, deductQty] of ingredientDeductions.entries()) {
         const ingObj = (dbIngredients || []).find((ing) => String(ing.id) === bId);
-        if (!ingObj) continue;
+        if (!ingObj) {
+          throw new Error('Bahan baku untuk resep tidak ditemukan.');
+        }
         const newStock = Math.max(0, Number((Number(ingObj.stok || 0) - deductQty).toFixed(4)));
-        await supabase.from('ingredients').update({ stok: newStock }).eq('id', ingObj.id);
+        const { error } = await supabase
+          .from('ingredients')
+          .update({ stok: newStock })
+          .eq('id', ingObj.id)
+          .eq('owner_id', ownerId)
+          .select('id')
+          .single();
+        if (error) throw error;
       }
     } catch (err) {
       console.error('Peringatan pemotongan stok:', err.message);
+      throw err;
     }
   };
 
   const handleConfirmPayment = async () => {
+    if (!ownerId) {
+      alert('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+      return;
+    }
     if (cart.length === 0) {
       alert('Keranjang pesanan kosong!');
       return;
@@ -455,6 +495,7 @@ export default function CashierPesanan() {
     }
 
     setProcessing(true);
+    let savedTransactionId = null;
     try {
       const now = new Date();
       const invoiceCode = `INV-${now.toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
@@ -519,19 +560,23 @@ export default function CashierPesanan() {
         insertedTx = txData;
       }
 
-      if (insertedTx?.id) {
-        const itemRows = cart.map((item) => ({
-          transaction_id: insertedTx.id,
-          product_id: item.id,
-          product_name: item.cartItemName || item.name,
-          quantity: Number(item.qty || 1),
-          price: Number(item.price || 0),
-          hpp: Number(item.hpp || 0),
-          subtotal: Number(item.price || 0) * Number(item.qty || 1),
-        }));
-
-        await supabase.from('transaction_items').insert(itemRows);
+      if (!insertedTx?.id) {
+        throw new Error('Transaksi tersimpan tanpa ID yang dapat digunakan untuk detail item.');
       }
+      savedTransactionId = insertedTx.id;
+
+      const itemRows = cart.map((item) => ({
+        transaction_id: insertedTx.id,
+        product_id: item.id,
+        product_name: item.cartItemName || item.name,
+        quantity: Number(item.qty || 1),
+        price: Number(item.price || 0),
+        hpp: Number(item.hpp || 0),
+        subtotal: Number(item.price || 0) * Number(item.qty || 1),
+      }));
+
+      const { error: itemsError } = await supabase.from('transaction_items').insert(itemRows);
+      if (itemsError) throw itemsError;
 
       await deductInventory();
       localStorage.removeItem('cashier_cart');
@@ -564,7 +609,10 @@ export default function CashierPesanan() {
       });
     } catch (err) {
       console.error('Gagal menyimpan transaksi:', err.message);
-      alert('Gagal menyimpan transaksi: ' + err.message);
+      const detail = savedTransactionId
+        ? `Transaksi ${savedTransactionId} sudah tercatat, tetapi detail item atau stok mungkin belum lengkap. Jangan ulangi transaksi; minta rekonsiliasi sebelum mencoba lagi.`
+        : `Gagal menyimpan transaksi: ${err.message}`;
+      alert(detail);
     } finally {
       setProcessing(false);
     }

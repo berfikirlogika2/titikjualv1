@@ -55,7 +55,9 @@ export default function AdminDiskon() {
   const [formTglSelesai, setFormTglSelesai] = useState('');
 
   const getOwnerId = () => {
-    return localStorage.getItem('owner_id') || 'toko_123';
+    const ownerId = localStorage.getItem('owner_id');
+    if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return ownerId;
   };
 
   const fetchDiskon = async () => {

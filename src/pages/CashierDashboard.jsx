@@ -39,7 +39,7 @@ const getActiveOwnerId = async () => {
       return prof.owner_id;
     }
   }
-  return 'toko_123';
+  throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
 };
 
 const getProductInitials = (name) => {
@@ -137,7 +137,7 @@ export default function CashierDashboard() {
   const [cashierProfile, setCashierProfile] = useState({
     name: 'Kasir Outlet',
     role: 'Kasir',
-    ownerId: localStorage.getItem('owner_id') || 'toko_123',
+    ownerId: localStorage.getItem('owner_id') || '',
   });
 
   useEffect(() => {

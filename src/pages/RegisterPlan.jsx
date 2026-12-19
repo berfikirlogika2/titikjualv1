@@ -27,8 +27,26 @@ function RegisterPlan() {
 
   const handleNext = async () => {
     const calculatedPrice = getCalculatedPrice(selectedPlan);
-    setLoading(true);
 
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      const registeredProfileId = localStorage.getItem('regProfileId');
+      if (userError) throw userError;
+      if (!user?.email_confirmed_at || registeredProfileId !== user.id) {
+        alert('Verifikasi email diperlukan sebelum memilih paket.');
+        navigate('/register');
+        return;
+      }
+    } catch (err) {
+      console.error('Gagal memeriksa verifikasi email:', err.message);
+      alert('Status verifikasi email tidak dapat diperiksa. Silakan coba lagi.');
+      return;
+    }
+
+    setLoading(true);
     localStorage.setItem('selectedPlan', selectedPlan);
     localStorage.setItem('billingCycle', billingCycle);
     localStorage.setItem('totalPrice', String(calculatedPrice));

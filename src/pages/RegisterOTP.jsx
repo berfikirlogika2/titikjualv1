@@ -1,29 +1,125 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { supabase } from '../supabaseClient';
 
 function RegisterOTP() {
   const navigate = useNavigate();
-  const [userEmail, setUserEmail] = useState('');
+  const userEmail = localStorage.getItem('regEmail') || '';
+  const [verificationCode, setVerificationCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [otpSent, setOtpSent] = useState(() => sessionStorage.getItem('registrationOtpSent') === 'true');
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [errorMessage, setErrorMessage] = useState(() =>
+    sessionStorage.getItem('pendingRegistration')
+      ? ''
+      : 'Data pendaftaran tidak ditemukan. Silakan mulai pendaftaran kembali.'
+  );
 
   useEffect(() => {
-    const savedEmail = localStorage.getItem('regEmail');
-    if (savedEmail) {
-      setUserEmail(savedEmail);
-    }
-  }, []);
+    let active = true;
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        setErrorMessage(error.message);
+      } else if (
+        data.session?.user.email_confirmed_at &&
+        data.session.user.email?.toLowerCase() === userEmail.toLowerCase()
+      ) {
+        setOtpVerified(true);
+      }
+    });
 
-  // Mode Bypass / Simulasi Langsung Lanjut
-  const handleVerifyBypass = async (e) => {
+    return () => {
+      active = false;
+    };
+  }, [userEmail]);
+
+  const getPendingRegistration = () => {
+    const savedRegistration = sessionStorage.getItem('pendingRegistration');
+    if (!savedRegistration) {
+      throw new Error('Data pendaftaran tidak ditemukan. Silakan mulai pendaftaran kembali.');
+    }
+    return JSON.parse(savedRegistration);
+  };
+
+  const handleResendCode = async () => {
+    setSending(true);
+    setErrorMessage('');
+    try {
+      const registration = getPendingRegistration();
+      const { error } = await supabase.auth.signInWithOtp({
+        email: registration.email,
+        options: {
+          shouldCreateUser: true,
+          data: { owner_id: registration.owner_id },
+        },
+      });
+      if (error) throw error;
+
+      setOtpSent(true);
+      sessionStorage.setItem('registrationOtpSent', 'true');
+    } catch (err) {
+      setErrorMessage(err.message || 'Kode verifikasi gagal dikirim.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleVerify = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMessage('');
+    try {
+      const registration = getPendingRegistration();
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
 
-    // Simulasi jeda singkat ala proses verifikasi profesional
-    setTimeout(() => {
-      setLoading(false);
-      alert('Verifikasi Berhasil! Melanjutkan ke pemilihan paket langganan.');
+      let verifiedUser = sessionData.session?.user;
+      if (
+        !verifiedUser?.email_confirmed_at ||
+        verifiedUser.email?.toLowerCase() !== userEmail.toLowerCase()
+      ) {
+        const { data: verificationData, error: verificationError } = await supabase.auth.verifyOtp({
+          email: userEmail,
+          token: verificationCode.trim(),
+          type: 'email',
+        });
+        if (verificationError) throw verificationError;
+        verifiedUser = verificationData.user;
+      }
+      if (!verifiedUser?.id || !verifiedUser.email_confirmed_at) {
+        throw new Error('Verifikasi tidak mengembalikan identitas pengguna.');
+      }
+      setOtpVerified(true);
+
+      const profilePayload = { ...registration, id: verifiedUser.id };
+      const { error: profileError } = await supabase.from('profiles').insert([profilePayload]);
+      if (profileError) {
+        const { data: existingProfile, error: lookupError } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('id', verifiedUser.id)
+          .maybeSingle();
+        if (lookupError || !existingProfile) throw profileError;
+      }
+
+      localStorage.setItem('owner_id', registration.owner_id);
+      localStorage.setItem('regProfileId', verifiedUser.id);
+      localStorage.setItem('regEmail', registration.email);
+      localStorage.setItem('active_user_id', verifiedUser.id);
+      localStorage.setItem('active_role', registration.role);
+      localStorage.setItem('active_name', registration.full_name);
+      localStorage.setItem('active_username', registration.username);
+      sessionStorage.removeItem('pendingRegistration');
+      sessionStorage.removeItem('registrationOtpSent');
+
       navigate('/register-plan');
-    }, 600);
+    } catch (err) {
+      setErrorMessage(err.message || 'Kode verifikasi tidak valid atau sudah kedaluwarsa.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -70,7 +166,7 @@ function RegisterOTP() {
             <div className="text-center space-y-1 mb-4">
               <h2 className="text-xl font-bold text-slate-900">Verifikasi Akun Owner</h2>
               <p className="text-sm text-slate-600 max-w-xs mx-auto">
-                Akun Anda siap diaktifkan untuk email berikut:
+                Masukkan kode verifikasi yang dikirim ke alamat email berikut:
               </p>
             </div>
 
@@ -81,30 +177,59 @@ function RegisterOTP() {
             </div>
 
             {/* Action Form */}
-            <form className="w-full flex flex-col items-center gap-4" onSubmit={handleVerifyBypass}>
+            <form className="w-full flex flex-col items-center gap-4" onSubmit={handleVerify}>
               <p className="text-xs text-slate-500 text-center px-4">
-                Klik tombol di bawah untuk langsung menyelesaikan verifikasi dan melanjutkan ke halaman paket.
+                Kode hanya dapat diverifikasi melalui layanan email Supabase.
               </p>
 
-              <button 
+              <input
+                aria-label="Kode verifikasi email"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                maxLength={8}
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="Masukkan kode OTP"
+                required={!otpVerified}
+                value={verificationCode}
+                disabled={otpVerified}
+                className="w-full rounded-xl border border-slate-200 px-4 py-3 text-center text-lg tracking-[0.3em] outline-none focus:border-[#01A684]"
+              />
+
+              {errorMessage && (
+                <p className="text-xs text-red-600 text-center" role="alert">
+                  {errorMessage}
+                </p>
+              )}
+
+              <button
                 className="w-full mt-2 py-3.5 px-6 bg-[#01A684] hover:bg-[#018f71] text-white rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer border-0 disabled:opacity-50" 
                 type="submit"
-                disabled={loading}
+                disabled={loading || !userEmail || !sessionStorage.getItem('pendingRegistration')}
               >
-                <span>{loading ? 'Memproses...' : 'Verifikasi & Lanjutkan'}</span>
+                <span>
+                  {loading ? 'Memproses...' : otpVerified ? 'Selesaikan Pendaftaran' : 'Verifikasi & Lanjutkan'}
+                </span>
                 <span className="material-symbols-outlined text-base">arrow_forward</span>
               </button>
             </form>
 
-            {/* Trust Note */}
+            <button
+              type="button"
+              onClick={handleResendCode}
+              disabled={sending || otpVerified || !userEmail || !sessionStorage.getItem('pendingRegistration')}
+              className="mt-3 text-xs font-semibold text-[#01A684] disabled:text-slate-400"
+            >
+              {sending ? 'Mengirim kode...' : otpSent ? 'Kirim ulang kode' : 'Kirim kode verifikasi'}
+            </button>
+
             <div className="mt-8 w-full bg-[#f3f2ff] rounded-xl p-4 flex items-start gap-3 shadow-sm">
               <div className="p-1 rounded-full bg-[#88f3d1] text-[#01A684] shrink-0 mt-0.5">
                 <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>bolt</span>
               </div>
               <div className="flex flex-col text-left">
-                <span className="text-xs font-bold text-slate-900">Mode Pengembangan Cepat</span>
+                <span className="text-xs font-bold text-slate-900">Verifikasi Email</span>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Verifikasi langsung aktif tanpa menunggu pengiriman email eksternal.
+                  Pendaftaran dilanjutkan hanya setelah kode email berhasil diverifikasi.
                 </p>
               </div>
             </div>

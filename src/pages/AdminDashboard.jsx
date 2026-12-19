@@ -48,7 +48,7 @@ const getActiveOwnerId = async () => {
     }
   }
 
-  return 'toko_123';
+  throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
 };
 
 const getInitials = (name) => {
