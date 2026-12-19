@@ -16,10 +16,31 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
+const OWNER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RESTAURANT_TAX_RATE = 10;
+
 const createInvoiceCode = () =>
   `INV-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
     1000 + Math.random() * 9000
   )}`;
+
+const resolveTaxOwnerUuid = async (ownerId) => {
+  if (OWNER_UUID_REGEX.test(ownerId)) return ownerId;
+
+  const { data: ownerProfile, error } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('owner_id', ownerId)
+    .ilike('role', 'owner')
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!ownerProfile?.id || !OWNER_UUID_REGEX.test(ownerProfile.id)) {
+    throw new Error('UUID pemilik toko tidak ditemukan untuk memuat pengaturan pajak.');
+  }
+
+  return ownerProfile.id;
+};
 
 const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   const q = parseFloat(qty) || 0;
@@ -305,6 +326,8 @@ export default function CashierPesanan() {
   const [selectedDiscountId, setSelectedDiscountId] = useState('');
   const [taxRate, setTaxRate] = useState(0);
   const [taxActive, setTaxActive] = useState(false);
+  const [taxConfigReady, setTaxConfigReady] = useState(false);
+  const [taxConfigError, setTaxConfigError] = useState('');
 
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [orderType, setOrderType] = useState('Dine In');
@@ -322,20 +345,37 @@ export default function CashierPesanan() {
 
   useEffect(() => {
     const loadStoreConfig = async () => {
-      try {
-        if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+      if (!ownerId) {
+        setTaxConfigError('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+        return;
+      }
 
-        const [{ data: discData }, { data: taxData }, { data: storeData }] = await Promise.all([
+      try {
+        const taxOwnerUuid = await resolveTaxOwnerUuid(ownerId);
+        const { data: taxData, error: taxError } = await supabase
+          .from('store_tax_settings')
+          .select('auto_tax_active')
+          .eq('owner_id', taxOwnerUuid)
+          .maybeSingle();
+        if (taxError) throw taxError;
+
+        const isTaxActive = Boolean(taxData?.auto_tax_active);
+        setTaxActive(isTaxActive);
+        setTaxRate(isTaxActive ? RESTAURANT_TAX_RATE : 0);
+        setTaxConfigError('');
+        setTaxConfigReady(true);
+      } catch (err) {
+        console.error('Gagal memuat pengaturan pajak:', err.message);
+        setTaxConfigError('Pengaturan pajak tidak dapat dimuat. Hubungi pemilik toko sebelum melanjutkan.');
+        return;
+      }
+
+      try {
+        const [{ data: discData }, { data: storeData }] = await Promise.all([
           supabase.from('discounts').select('*').eq('owner_id', ownerId).eq('status', 'aktif'),
-          supabase.from('tax_settings').select('*').eq('owner_id', ownerId).maybeSingle(),
           supabase.from('store_settings').select('*').eq('owner_id', ownerId).maybeSingle(),
         ]);
-
         if (discData) setDiscounts(discData);
-        if (taxData) {
-          setTaxActive(Boolean(taxData.is_active ?? taxData.aktif ?? false));
-          setTaxRate(Number(taxData.rate ?? taxData.persentase ?? 0));
-        }
         if (storeData) {
           setStoreInfo({
             name: storeData.store_name || storeData.nama_toko || 'TITIK JUAL POS',
@@ -486,6 +526,10 @@ export default function CashierPesanan() {
   };
 
   const handleConfirmPayment = async () => {
+    if (!taxConfigReady) {
+      alert(taxConfigError || 'Pengaturan pajak toko sedang dimuat. Silakan coba lagi.');
+      return;
+    }
     if (!ownerId) {
       alert('Identitas toko tidak ditemukan. Silakan masuk kembali.');
       return;
@@ -881,6 +925,11 @@ export default function CashierPesanan() {
         </section>
 
         <section className="bg-white rounded-2xl p-4 border border-gray-100 shadow-2xs space-y-2 text-xs">
+          {taxConfigError && (
+            <p className="text-red-600" role="alert">
+              {taxConfigError}
+            </p>
+          )}
           <div className="flex justify-between text-gray-500">
             <span>Subtotal</span>
             <span className="font-semibold text-gray-800">Rp {formatRp(subtotal)}</span>
@@ -909,11 +958,15 @@ export default function CashierPesanan() {
         <div className="max-w-2xl mx-auto">
           <button
             type="button"
-            disabled={processing || cart.length === 0}
+            disabled={processing || cart.length === 0 || !taxConfigReady}
             onClick={handleConfirmPayment}
             className="w-full py-3.5 rounded-2xl bg-[#01A684] hover:opacity-95 text-white font-bold text-sm shadow-lg shadow-[#01A684]/25 border-0 cursor-pointer disabled:bg-gray-300"
           >
-            {processing ? 'Memproses...' : `Selesaikan Pembayaran • Rp ${formatRp(grandTotal)}`}
+            {processing
+              ? 'Memproses...'
+              : !taxConfigReady
+                ? 'Memuat Pengaturan Pajak...'
+                : `Selesaikan Pembayaran • Rp ${formatRp(grandTotal)}`}
           </button>
         </div>
       </div>
