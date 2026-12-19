@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -43,7 +43,7 @@ export default function CashierTransaksi() {
   const [expenseFile, setExpenseFile] = useState(null);
   const [submittingExpense, setSubmittingExpense] = useState(false);
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -69,7 +69,7 @@ export default function CashierTransaksi() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
   const formatRupiahInput = (value) => {
     const numberString = value.replace(/[^,\d]/g, '').toString();
@@ -90,7 +90,7 @@ export default function CashierTransaksi() {
     return Number(formattedStr.replace(/\./g, ''));
   };
 
-  const loadShiftAndProfile = async () => {
+  const loadShiftAndProfile = useCallback(async () => {
     try {
       const currentOwnerId = await getActiveOwnerId();
 
@@ -141,9 +141,9 @@ export default function CashierTransaksi() {
     } catch (err) {
       console.error('Gagal memuat data shift/profil:', err.message);
     }
-  };
+  }, [getActiveOwnerId]);
 
-  const fetchTransactions = async () => {
+  const fetchTransactions = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -211,15 +211,19 @@ export default function CashierTransaksi() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeFilter, getActiveOwnerId, profile.name]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadShiftAndProfile();
-  }, []);
+  }, [loadShiftAndProfile]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchTransactions();
-  }, [activeFilter, profile.name]);
+  }, [fetchTransactions]);
 
   const handleOpenShift = async (e) => {
     e.preventDefault();

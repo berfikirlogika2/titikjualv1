@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Filter, Image as ImageIcon, X, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
@@ -15,7 +15,7 @@ export default function OwnerSemuaTransaksi() {
   const [transactions, setTransactions] = useState([]);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -41,9 +41,9 @@ export default function OwnerSemuaTransaksi() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const fetchAllTransactions = async () => {
+  const fetchAllTransactions = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -166,11 +166,13 @@ export default function OwnerSemuaTransaksi() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getActiveOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAllTransactions();
-  }, []);
+  }, [fetchAllTransactions]);
 
   const filteredTransactions = transactions.filter((tx) => {
     if (activeFilter === 'Owner') return tx.role === 'owner';

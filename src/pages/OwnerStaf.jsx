@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -70,7 +70,9 @@ const saveLocalStaffOverride = (staffKey, data) => {
     const current = getLocalStaffOverrides();
     current[String(staffKey)] = { ...(current[String(staffKey)] || {}), ...data };
     localStorage.setItem('owner_staff_commission_overrides', JSON.stringify(current));
-  } catch {}
+  } catch (err) {
+    console.warn('Gagal menyimpan perubahan komisi lokal:', err);
+  }
 };
 
 const parseCommissionMeta = (staff) => {
@@ -187,7 +189,7 @@ export default function OwnerStaf() {
     }
   }, [isModalOpen, editingStaff]);
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -213,9 +215,9 @@ export default function OwnerStaf() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const fetchStaffAndSales = async () => {
+  const fetchStaffAndSales = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -244,11 +246,13 @@ export default function OwnerStaf() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getActiveOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchStaffAndSales();
-  }, []);
+  }, [fetchStaffAndSales]);
 
   const computeStaffPerformance = (staff) => {
     const staffName = (staff.full_name || staff.username || staff.nama_lengkap || '')

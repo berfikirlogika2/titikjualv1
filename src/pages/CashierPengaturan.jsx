@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, LogOut, Lock, Save } from 'lucide-react';
 import { supabase } from '../supabaseClient';

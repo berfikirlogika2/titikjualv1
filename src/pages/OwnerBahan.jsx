@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
-  ArrowLeft, Search, SlidersHorizontal, Plus, Package, 
-  Box, MoreVertical, X, Check, Trash2, Edit3, Tag, Store, Settings2, AlertTriangle, CheckCircle2, Settings 
+  ArrowLeft, Search, SlidersHorizontal, Plus,
+  Box, X, Check, Trash2, Settings2, Settings
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -36,13 +36,13 @@ export default function OwnerBahan() {
   const [bahanList, setBahanList] = useState([]);
   const [loadingBahan, setLoadingBahan] = useState(true);
 
-  const getOwnerId = () => {
+  const getOwnerId = useCallback(() => {
     const ownerId = localStorage.getItem('owner_id');
     if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
     return ownerId;
-  };
+  }, []);
 
-  const fetchKategori = async () => {
+  const fetchKategori = useCallback(async () => {
     try {
       const currentOwnerId = getOwnerId();
       const { data, error } = await supabase
@@ -64,9 +64,9 @@ export default function OwnerBahan() {
       console.error('Gagal memuat kategori:', err.message);
       setDaftarKategori(['Minuman & Kopi', 'Dairy & Susu', 'Pemanis & Sirup', 'Bahan Makanan']);
     }
-  };
+  }, [getOwnerId]);
 
-  const fetchBahan = async () => {
+  const fetchBahan = useCallback(async () => {
     setLoadingBahan(true);
     try {
       const currentOwnerId = getOwnerId();
@@ -94,12 +94,14 @@ export default function OwnerBahan() {
     } finally {
       setLoadingBahan(false);
     }
-  };
+  }, [getOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchKategori();
     fetchBahan();
-  }, []);
+  }, [fetchBahan, fetchKategori]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKategoriFilter, setSelectedKategoriFilter] = useState('Semua');

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -54,13 +54,13 @@ export default function AdminDiskon() {
   const [formTglMulai, setFormTglMulai] = useState('');
   const [formTglSelesai, setFormTglSelesai] = useState('');
 
-  const getOwnerId = () => {
+  const getOwnerId = useCallback(() => {
     const ownerId = localStorage.getItem('owner_id');
     if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
     return ownerId;
-  };
+  }, []);
 
-  const fetchDiskon = async () => {
+  const fetchDiskon = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = getOwnerId();
@@ -77,11 +77,13 @@ export default function AdminDiskon() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDiskon();
-  }, []);
+  }, [fetchDiskon]);
 
   const handleOpenAddModal = () => {
     setEditingId(null);

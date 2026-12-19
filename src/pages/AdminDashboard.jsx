@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   TrendingUp,
@@ -125,7 +125,7 @@ export default function AdminDashboard() {
     return localStorage.getItem(`admin_name_${currentOwnerId}`) || 'Admin Outlet';
   };
 
-  const loadDashboardAll = async () => {
+  const loadDashboardAll = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -230,11 +230,13 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeFilter]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboardAll();
-  }, [activeFilter]);
+  }, [loadDashboardAll]);
 
   return (
     <div className="bg-[#F1F2F6] min-h-dvh text-[#181b2b] pb-[calc(env(safe-area-inset-bottom)+144px)] lg:pb-12 font-sans antialiased relative">

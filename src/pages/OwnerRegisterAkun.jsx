@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Copy, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../supabaseClient';

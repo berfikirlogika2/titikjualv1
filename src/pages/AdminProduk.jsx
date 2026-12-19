@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -43,7 +43,7 @@ export default function AdminProduk() {
   const [formStokManual, setFormStokManual] = useState('0');
   const [formResep, setFormResep] = useState([]);
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -69,9 +69,9 @@ export default function AdminProduk() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
       const ownerId = await getActiveOwnerId();
@@ -91,11 +91,13 @@ export default function AdminProduk() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getActiveOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const handleOpenAddModal = () => {
     setEditingProd(null);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+
+const createSku = () => `SKU-${Math.floor(100 + Math.random() * 900)}`;
 
 const formatRupiah = (val) => {
   if (val === undefined || val === null || val === '') return '';
@@ -128,7 +130,7 @@ export default function OwnerProduk() {
   const [aiMarketInsight, setAiMarketInsight] = useState(null);
   const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -150,9 +152,9 @@ export default function OwnerProduk() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const fetchAllData = async () => {
+  const fetchAllData = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -189,11 +191,13 @@ export default function OwnerProduk() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getActiveOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network requests complete.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAllData();
-  }, []);
+  }, [fetchAllData]);
 
   const getWarehouseUnitCost = (bahanObj) => {
     if (!bahanObj) return 0;
@@ -304,7 +308,7 @@ export default function OwnerProduk() {
     setEditingId(null);
     setFormNama('');
     setFormKategori('Minuman');
-    setFormSku(`SKU-${Math.floor(100 + Math.random() * 900)}`);
+    setFormSku(createSku());
     setFormImageUrl('');
     setTipeStok(masterBahan.length > 0 ? 'bahan' : 'manual');
     setFormStokManual('');
@@ -323,7 +327,7 @@ export default function OwnerProduk() {
     setEditingId(item.id);
     setFormNama(item.nama || item.name || '');
     setFormKategori(item.kategori || item.category || 'Minuman');
-    setFormSku(item.sku || `SKU-${Math.floor(100 + Math.random() * 900)}`);
+    setFormSku(item.sku || createSku());
     setFormImageUrl(item.image_url || '');
     setTipeStok(item.tipe_stok || 'manual');
     setFormStokManual(String(item.stok_manual ?? item.stok ?? 0));
@@ -454,7 +458,7 @@ export default function OwnerProduk() {
         owner_id: currentOwnerId,
         nama: formNama.trim(),
         kategori: formKategori,
-        sku: formSku || `SKU-${Math.floor(100 + Math.random() * 900)}`,
+        sku: formSku || createSku(),
         tipe_stok: tipeStok,
         stok_manual: tipeStok === 'manual' ? Number(formStokManual) || 0 : 0,
         satuan: formSatuanManual || 'Pcs',

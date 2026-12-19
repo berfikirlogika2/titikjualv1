@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -48,7 +48,7 @@ export default function OwnerDiskon() {
   const [formSelesai, setFormSelesai] = useState('');
   const [formStatus, setFormStatus] = useState('aktif');
 
-  const getActiveOwnerId = async () => {
+  const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
     if (localId && localId.trim() !== '') return localId;
 
@@ -74,9 +74,9 @@ export default function OwnerDiskon() {
       }
     }
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
+  }, []);
 
-  const fetchDiscounts = async () => {
+  const fetchDiscounts = useCallback(async () => {
     setLoading(true);
     try {
       const ownerId = await getActiveOwnerId();
@@ -93,11 +93,13 @@ export default function OwnerDiskon() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [getActiveOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDiscounts();
-  }, []);
+  }, [fetchDiscounts]);
 
   const getQuotaStats = (item) => {
     const totalDisediakan = Math.max(0, Number(item.kuota ?? item.quota ?? 20));

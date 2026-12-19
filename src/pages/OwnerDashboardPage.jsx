@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   TrendingUp,
@@ -89,7 +89,9 @@ export default function OwnerDashboard() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Bulan');
   const [loading, setLoading] = useState(true);
-  const [notificationStatus, setNotificationStatus] = useState('default');
+  const [notificationStatus, setNotificationStatus] = useState(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
+  );
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [activeToolModal, setActiveToolModal] = useState(null);
@@ -157,12 +159,6 @@ export default function OwnerDashboard() {
     ],
   });
 
-  useEffect(() => {
-    if ('Notification' in window) {
-      setNotificationStatus(Notification.permission);
-    }
-  }, []);
-
   const handleRequestNotificationPermission = async () => {
     if (!('Notification' in window)) return;
     try {
@@ -179,13 +175,15 @@ export default function OwnerDashboard() {
     }
   };
 
-  const loadExtraDrawerData = async (ownerId) => {
+  const loadExtraDrawerData = useCallback(async (ownerId) => {
     const localBranchRaw = localStorage.getItem(`owner_branches_${ownerId}`);
     if (localBranchRaw) {
       try {
         const parsed = JSON.parse(localBranchRaw);
         if (Array.isArray(parsed) && parsed.length > 0) setBranches(parsed);
-      } catch {}
+      } catch (err) {
+        console.warn('Gagal membaca cabang lokal:', err);
+      }
     }
 
     const localEwRaw = localStorage.getItem(`owner_ewallets_${ownerId}`);
@@ -193,11 +191,13 @@ export default function OwnerDashboard() {
       try {
         const parsedEw = JSON.parse(localEwRaw);
         if (Array.isArray(parsedEw) && parsedEw.length > 0) setEwallets(parsedEw);
-      } catch {}
+      } catch (err) {
+        console.warn('Gagal membaca e-wallet lokal:', err);
+      }
     }
-  };
+  }, []);
 
-  const resolveOwnerIdentity = async (currentOwnerId) => {
+  const resolveOwnerIdentity = useCallback(async (currentOwnerId) => {
     const { data: ownerProf } = await supabase
       .from('profiles')
       .select('full_name, username, role')
@@ -232,9 +232,9 @@ export default function OwnerDashboard() {
     }
 
     return localStorage.getItem(`owner_name_${currentOwnerId}`) || 'Owner Outlet';
-  };
+  }, []);
 
-  const loadDashboardAll = async () => {
+  const loadDashboardAll = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -447,11 +447,13 @@ export default function OwnerDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeFilter, loadExtraDrawerData, resolveOwnerIdentity]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboardAll();
-  }, [activeFilter]);
+  }, [loadDashboardAll]);
 
   const openMenuTool = (toolKey) => {
     setIsDrawerOpen(false);

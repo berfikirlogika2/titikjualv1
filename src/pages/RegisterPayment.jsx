@@ -1,45 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { createMidtransTransaction, loadMidtransSnap } from '../midtransService';
+
+const getSelectedPlanDetails = () => {
+  const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
+  const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
+
+  let name = 'Paket Growth';
+  let price = 250000;
+
+  if (savedPlan === 'starter') {
+    name = 'Paket Starter';
+    price = savedCycle === 'yearly' ? 1350000 : 150000;
+  } else if (savedPlan === 'enterprise' || savedPlan === 'pro') {
+    name = 'Pro Enterprise';
+    price = savedCycle === 'yearly' ? 4860000 : 450000;
+  } else if (savedCycle === 'yearly') {
+    price = 2700000;
+  }
+
+  return { name, key: savedPlan, cycle: savedCycle, price };
+};
 
 function RegisterPayment() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [snapReady, setSnapReady] = useState(false);
   const [snapLoadError, setSnapLoadError] = useState('');
-  const [planDetails, setPlanDetails] = useState({
-    name: 'Paket Growth',
-    key: 'growth',
-    cycle: 'monthly',
-    price: 250000,
-  });
+  const [planDetails] = useState(getSelectedPlanDetails);
 
   useEffect(() => {
-    const savedPlan = localStorage.getItem('selectedPlan') || 'growth';
-    const savedCycle = localStorage.getItem('billingCycle') || 'monthly';
-
-    let planName = 'Paket Growth';
-    let defaultPrice = 250000;
-
-    if (savedPlan === 'starter') {
-      planName = 'Paket Starter';
-      defaultPrice = savedCycle === 'yearly' ? 1350000 : 150000;
-    } else if (savedPlan === 'growth') {
-      planName = 'Paket Growth';
-      defaultPrice = savedCycle === 'yearly' ? 2700000 : 250000;
-    } else if (savedPlan === 'enterprise' || savedPlan === 'pro') {
-      planName = 'Pro Enterprise';
-      defaultPrice = savedCycle === 'yearly' ? 4860000 : 450000;
-    }
-
-    setPlanDetails({
-      name: planName,
-      key: savedPlan,
-      cycle: savedCycle,
-      price: defaultPrice,
-    });
-
     let active = true;
     loadMidtransSnap()
       .then(() => {

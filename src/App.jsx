@@ -1,54 +1,55 @@
-import React from 'react';
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import RequireRole from './RequireRole';
 
 // Halaman Autentikasi & Registrasi
-import Login from './pages/Login';
-import LoginForm from './pages/LoginForm';
-import Register from './pages/Register';
-import RegisterOTP from './pages/RegisterOTP';
-import RegisterPlan from './pages/RegisterPlan';
-import RegisterPayment from './pages/RegisterPayment';
-import RegisterSuccess from './pages/RegisterSuccess';
-import ResetPassword from './pages/ResetPassword';
+const Login = lazy(() => import('./pages/Login.jsx'));
+const LoginForm = lazy(() => import('./pages/LoginForm.jsx'));
+const Register = lazy(() => import('./pages/Register.jsx'));
+const RegisterOTP = lazy(() => import('./pages/RegisterOTP.jsx'));
+const RegisterPlan = lazy(() => import('./pages/RegisterPlan.jsx'));
+const RegisterPayment = lazy(() => import('./pages/RegisterPayment.jsx'));
+const RegisterSuccess = lazy(() => import('./pages/RegisterSuccess.jsx'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword.jsx'));
 
 // Halaman Owner
-import OwnerDashboardPage from './pages/OwnerDashboardPage';
-import OwnerLaporan from './pages/OwnerLaporan';
-import OwnerPajak from './pages/OwnerPajak';
-import OwnerStaf from './pages/OwnerStaf';
-import OwnerStafDetail from './pages/OwnerStafDetail';
-import OwnerRegisterStaff from './pages/OwnerRegisterStaff';
-import OwnerRegisterAkun from './pages/OwnerRegisterAkun';
-import OwnerDiskon from './pages/OwnerDiskon';
-import OwnerBahan from './pages/OwnerBahan';
-import OwnerProduk from './pages/OwnerProduk';
-import OwnerPengaturan from './pages/OwnerPengaturan';
-import OwnerAkun from './pages/OwnerAkun';
-import OwnerSemuaTransaksi from './pages/OwnerSemuaTransaksi';
-import OwnerEstimasiPengeluaran from './pages/OwnerEstimasiPengeluaran';
+const OwnerDashboardPage = lazy(() => import('./pages/OwnerDashboardPage.jsx'));
+const OwnerLaporan = lazy(() => import('./pages/OwnerLaporan.jsx'));
+const OwnerPajak = lazy(() => import('./pages/OwnerPajak.jsx'));
+const OwnerStaf = lazy(() => import('./pages/OwnerStaf.jsx'));
+const OwnerStafDetail = lazy(() => import('./pages/OwnerStafDetail.jsx'));
+const OwnerRegisterStaff = lazy(() => import('./pages/OwnerRegisterStaff.jsx'));
+const OwnerRegisterAkun = lazy(() => import('./pages/OwnerRegisterAkun.jsx'));
+const OwnerDiskon = lazy(() => import('./pages/OwnerDiskon.jsx'));
+const OwnerBahan = lazy(() => import('./pages/OwnerBahan.jsx'));
+const OwnerProduk = lazy(() => import('./pages/OwnerProduk.jsx'));
+const OwnerPengaturan = lazy(() => import('./pages/OwnerPengaturan.jsx'));
+const OwnerAkun = lazy(() => import('./pages/OwnerAkun.jsx'));
+const OwnerSemuaTransaksi = lazy(() => import('./pages/OwnerSemuaTransaksi.jsx'));
+const OwnerEstimasiPengeluaran = lazy(() => import('./pages/OwnerEstimasiPengeluaran.jsx'));
 
 // Halaman Admin (Terpisah Per Modul)
-import AdminDashboard from './pages/AdminDashboard';
-import AdminProduk from './pages/AdminProduk';
-import AdminBahan from './pages/AdminBahan';
-import AdminDiskon from './pages/AdminDiskon';
-import AdminTransaksi from './pages/AdminTransaksi';
-import AdminStaf from './pages/AdminStaf';
-import AdminAkun from './pages/AdminAkun';
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard.jsx'));
+const AdminProduk = lazy(() => import('./pages/AdminProduk.jsx'));
+const AdminBahan = lazy(() => import('./pages/AdminBahan.jsx'));
+const AdminDiskon = lazy(() => import('./pages/AdminDiskon.jsx'));
+const AdminTransaksi = lazy(() => import('./pages/AdminTransaksi.jsx'));
+const AdminStaf = lazy(() => import('./pages/AdminStaf.jsx'));
+const AdminAkun = lazy(() => import('./pages/AdminAkun.jsx'));
 
 // Halaman Kasir
-import CashierDashboard from './pages/CashierDashboard';
-import CashierPesanan from './pages/CashierPesanan';
-import CashierStok from './pages/CashierStok';
-import CashierTransaksi from './pages/CashierTransaksi';
-import CashierDiskon from './pages/CashierDiskon';
-import CashierPengaturan from './pages/CashierPengaturan';
+const CashierDashboard = lazy(() => import('./pages/CashierDashboard.jsx'));
+const CashierPesanan = lazy(() => import('./pages/CashierPesanan.jsx'));
+const CashierStok = lazy(() => import('./pages/CashierStok.jsx'));
+const CashierTransaksi = lazy(() => import('./pages/CashierTransaksi.jsx'));
+const CashierDiskon = lazy(() => import('./pages/CashierDiskon.jsx'));
+const CashierPengaturan = lazy(() => import('./pages/CashierPengaturan.jsx'));
 
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
+      <Suspense fallback={<div role="status">Memuat halaman...</div>}>
+        <Routes>
         {/* Default & Auth Routes */}
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
@@ -102,7 +103,8 @@ export default function App() {
 
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/login" replace />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

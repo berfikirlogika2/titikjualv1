@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -144,7 +144,7 @@ export default function CashierDashboard() {
     localStorage.setItem('cashier_cart', JSON.stringify(cart));
   }, [cart]);
 
-  const resolveCashierIdentity = async (currentOwnerId) => {
+  const resolveCashierIdentity = useCallback(async (currentOwnerId) => {
     const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
     if (storedRole === 'kasir' && localStorage.getItem('nama_lengkap')) {
       return localStorage.getItem('nama_lengkap');
@@ -167,9 +167,9 @@ export default function CashierDashboard() {
     }
 
     return localStorage.getItem(`cashier_name_${currentOwnerId}`) || 'Kasir Outlet';
-  };
+  }, []);
 
-  const fetchProducts = async () => {
+  const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = await getActiveOwnerId();
@@ -234,11 +234,13 @@ export default function CashierDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [resolveCashierIdentity]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchProducts();
-  }, []);
+  }, [fetchProducts]);
 
   const categories = ['Semua', ...Array.from(new Set(products.map((p) => p.category).filter(Boolean)))];
 

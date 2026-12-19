@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -15,6 +15,11 @@ import {
   Store,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+
+const createInvoiceCode = () =>
+  `INV-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
+    1000 + Math.random() * 9000
+  )}`;
 
 const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   const q = parseFloat(qty) || 0;
@@ -498,9 +503,7 @@ export default function CashierPesanan() {
     let savedTransactionId = null;
     try {
       const now = new Date();
-      const invoiceCode = `INV-${now.toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
-        1000 + Math.random() * 9000
-      )}`;
+      const invoiceCode = createInvoiceCode();
 
       const itemsLabel = cart.map((c) => `${c.qty}x ${c.cartItemName || c.name}`).join(', ');
       const noteDetail = [

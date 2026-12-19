@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Wallet, Receipt, Tags, Box, Settings, ChevronLeft, ChevronRight } from 'lucide-react';
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, Store, QrCode, Image as ImageIcon, 
@@ -9,7 +9,7 @@ import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
 // DATA MASTER PAKET LANGGANAN (100% SINKRON DENGAN REGISTER PLAN)
-export const MASTER_PLANS_REGISTER = [
+const MASTER_PLANS_REGISTER = [
   {
     id: 'starter',
     name: 'Starter Pack',
@@ -65,6 +65,26 @@ export const MASTER_PLANS_REGISTER = [
   },
 ];
 
+const PAYMENT_METHOD_DEFAULTS = {
+  tunai: true,
+  qris: true,
+  transfer: true,
+  debitKredit: false,
+  tempo: false,
+};
+
+const STORE_CATEGORIES = [
+  'F&B (Kuliner / Cafe / Resto)',
+  'Retail / Toko Kelontong',
+  'Fashion & Pakaian',
+  'Carwash & Bikewash (Cuci Kendaraan)',
+  'Laundry Kiloan & Satuan',
+  'Bengkel & Service Kendaraan',
+  'Barbershop & Salon Kecantikan',
+  'Jasa & Service Lainnya',
+  'Lainnya',
+];
+
 export default function OwnerPengaturan() {
   const navigate = useNavigate();
 
@@ -73,7 +93,7 @@ export default function OwnerPengaturan() {
   const [isDirty, setIsDirty] = useState(false);
 
   // State Daftar Plan (Mengikuti RegisterPlan jika disimpan di localStorage/Supabase, atau fallback ke MASTER_PLANS_REGISTER)
-  const [plans, setPlans] = useState(() => {
+  const [plans] = useState(() => {
     try {
       const savedMasterPlans = localStorage.getItem('pos_master_plans');
       if (savedMasterPlans) {
@@ -124,13 +144,7 @@ export default function OwnerPengaturan() {
   const [wajibBukaTutupShift, setWajibBukaTutupShift] = useState(true);
 
   // State Metode Pembayaran Kasir
-  const [paymentMethods, setPaymentMethods] = useState({
-    tunai: true,
-    qris: true,
-    transfer: true,
-    debitKredit: false,
-    tempo: false,
-  });
+  const [paymentMethods, setPaymentMethods] = useState(PAYMENT_METHOD_DEFAULTS);
 
   // State Mode Operasional Bisnis
   const [businessMode, setBusinessMode] = useState('fnb');
@@ -142,26 +156,14 @@ export default function OwnerPengaturan() {
   const [paymentMethod, setPaymentMethod] = useState(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
-  const daftarKategoriToko = [
-    'F&B (Kuliner / Cafe / Resto)',
-    'Retail / Toko Kelontong',
-    'Fashion & Pakaian',
-    'Carwash & Bikewash (Cuci Kendaraan)',
-    'Laundry Kiloan & Satuan',
-    'Bengkel & Service Kendaraan',
-    'Barbershop & Salon Kecantikan',
-    'Jasa & Service Lainnya',
-    'Lainnya',
-  ];
-
-  const getOwnerId = () => {
+  const getOwnerId = useCallback(() => {
     const ownerId = localStorage.getItem('owner_id');
     if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
     return ownerId;
-  };
+  }, []);
 
   // Helper untuk mencocokkan ID atau Nama Paket dari RegisterPlan ke daftar plans
-  const findMatchingPlan = (idOrName) => {
+  const findMatchingPlan = useCallback((idOrName) => {
     if (!idOrName) return plans[1];
     const clean = idOrName.toString().toLowerCase();
     return (
@@ -172,10 +174,10 @@ export default function OwnerPengaturan() {
           clean.includes(p.id.toLowerCase())
       ) || plans[1]
     );
-  };
+  }, [plans]);
 
   // Sinkronisasi Data Pengaturan & Paket RegisterPlan dari Supabase
-  const fetchPengaturan = async () => {
+  const fetchPengaturan = useCallback(async () => {
     setLoading(true);
     try {
       const currentOwnerId = getOwnerId();
@@ -202,7 +204,7 @@ export default function OwnerPengaturan() {
 
       if (settingsData) {
         const kat = settingsData.kategori_bisnis || 'F&B (Kuliner / Cafe / Resto)';
-        const isLainnya = kat === 'Lainnya' || !daftarKategoriToko.includes(kat);
+        const isLainnya = kat === 'Lainnya' || !STORE_CATEGORIES.includes(kat);
         
         setToko({
           namaToko: settingsData.nama_toko || '',
@@ -286,7 +288,7 @@ export default function OwnerPengaturan() {
           paket_berakhir: initialPaket.berakhir,
           paket_harga: initialPaket.harga,
           wajib_buka_tutup_shift: true,
-          payment_methods: paymentMethods,
+          payment_methods: PAYMENT_METHOD_DEFAULTS,
           business_mode: 'fnb',
           selected_template: '1',
           footer_struk: 'Terima kasih atas kunjungan Anda!',
@@ -299,11 +301,13 @@ export default function OwnerPengaturan() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [findMatchingPlan, getOwnerId]);
 
   useEffect(() => {
+    // Supabase fetches update view state after the network request completes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchPengaturan();
-  }, []);
+  }, [fetchPengaturan]);
 
   const markDirty = () => {
     if (!loading) setIsDirty(true);
@@ -1051,7 +1055,7 @@ export default function OwnerPengaturan() {
               <button onClick={() => setIsKategoriModalOpen(false)} className="text-[#86899B] cursor-pointer"><X size={16} /></button>
             </div>
             <div className="p-4 overflow-y-auto flex flex-col gap-1.5">
-              {daftarKategoriToko.map((kat) => (
+              {STORE_CATEGORIES.map((kat) => (
                 <button 
                   key={kat}
                   type="button"
