@@ -186,8 +186,8 @@ function LoginForm() {
 
         <div className="flex flex-col items-center gap-2">
           <div className="flex items-center justify-center tracking-tight text-white font-extrabold text-3xl sm:text-4xl">
-            <span>titik</span>
-            <span className="text-[#7af9d2]">jual</span>
+            <span>hi</span>
+            <span className="text-[#7af9d2]">saba</span>
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7af9d2] ml-0.5 self-end mb-1.5"></span>
           </div>
           <p className="text-[11px] font-semibold tracking-widest uppercase text-emerald-100/90 text-center">
@@ -351,7 +351,7 @@ function LoginForm() {
 
         <footer className="text-center mt-auto pt-4 border-t border-slate-100">
           <p className="text-[11px] text-slate-400 font-medium">
-            © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+            © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
           </p>
         </footer>
       </div>

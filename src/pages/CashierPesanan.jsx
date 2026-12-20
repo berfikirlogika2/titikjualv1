@@ -174,7 +174,7 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       ctx.textAlign = 'center';
       ctx.fillStyle = '#0F172A';
       ctx.font = 'bold 16px monospace';
-      ctx.fillText((storeInfo.name || 'TITIK JUAL POS').toUpperCase(), width / 2, y);
+      ctx.fillText((storeInfo.name || 'HISABA POS').toUpperCase(), width / 2, y);
       y += 18;
 
       ctx.font = '11px monospace';
@@ -277,7 +277,7 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       }
       ctx.font = '10px monospace';
       ctx.fillStyle = '#94A3B8';
-      ctx.fillText('Powered by Titik Jual POS', width / 2, y + 4);
+      ctx.fillText('Powered by Hisaba POS', width / 2, y + 4);
 
       canvas.toBlob((blob) => {
         if (!blob) {
@@ -316,7 +316,7 @@ export default function CashierPesanan() {
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
 
   const [storeInfo, setStoreInfo] = useState({
-    name: 'TITIK JUAL POS',
+    name: 'HISABA POS',
     address: '',
     phone: '',
     footerNote: 'Terima kasih atas kunjungan Anda!',
@@ -378,7 +378,7 @@ export default function CashierPesanan() {
         if (discData) setDiscounts(discData);
         if (storeData) {
           setStoreInfo({
-            name: storeData.store_name || storeData.nama_toko || 'TITIK JUAL POS',
+            name: storeData.store_name || storeData.nama_toko || 'HISABA POS',
             address: storeData.address || storeData.alamat || '',
             phone: storeData.phone || storeData.telepon || '',
             footerNote: storeData.receipt_footer || 'Terima kasih atas kunjungan Anda!',
@@ -1151,7 +1151,7 @@ export default function CashierPesanan() {
 
               <div className="text-center text-[10px] text-gray-500 pt-2 border-t border-dashed border-gray-300">
                 <p>{storeInfo.footerNote}</p>
-                <p className="text-[9px] text-gray-400 mt-0.5">Powered by Titik Jual POS</p>
+                <p className="text-[9px] text-gray-400 mt-0.5">Powered by Hisaba POS</p>
               </div>
             </div>
 

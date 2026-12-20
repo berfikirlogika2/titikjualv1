@@ -175,8 +175,8 @@ function SplashScreen() {
       <main className="flex-1 flex flex-col items-center justify-center px-8 z-10">
         <div className="flex flex-col items-center justify-center text-center select-none mb-10">
           <div className="flex items-baseline justify-center tracking-tight text-4xl sm:text-5xl font-extrabold drop-shadow-sm font-['Manrope',sans-serif]">
-            <span className="text-[#111827]">titik</span>
-            <span className="text-white ml-0.5">jual</span>
+            <span className="text-[#111827]">hi</span>
+            <span className="text-white ml-0.5">saba</span>
             <span className="w-2.5 h-2.5 rounded-full bg-white ml-1 mb-1 inline-block animate-pulse"></span>
           </div>
           <p className="mt-3 text-[11px] sm:text-xs tracking-[0.22em] uppercase font-semibold text-white/90 drop-shadow-sm">

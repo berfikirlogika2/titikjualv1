@@ -20,8 +20,8 @@ function TermsAndConditions() {
           
           <div className="flex flex-col items-center justify-center text-center">
             <div className="text-2xl font-black tracking-tight text-white flex items-center gap-0.5">
-              <span className="text-gray-900">titik</span>
-              <span className="text-white">jual.</span>
+              <span className="text-gray-900">hi</span>
+              <span className="text-white">saba.</span>
             </div>
           </div>
           
@@ -38,7 +38,7 @@ function TermsAndConditions() {
             <span className="material-symbols-outlined text-3xl" style={{ fontVariationSettings: "'FILL' 1" }}>gavel</span>
           </div>
           <h2 className="text-2xl font-bold text-gray-900">Syarat & Ketentuan Penggunaan</h2>
-          <p className="text-sm text-gray-500 mt-1">Kebijakan dan ketentuan layanan resmi aplikasi POS UMKM Titik Jual</p>
+          <p className="text-sm text-gray-500 mt-1">Kebijakan dan ketentuan layanan resmi aplikasi POS UMKM Hisaba</p>
         </div>
 
         {/* Content Box */}
@@ -50,7 +50,7 @@ function TermsAndConditions() {
               1. Ketentuan Umum & Ruang Lingkup
             </h3>
             <p>
-              Selamat datang di aplikasi <strong>Titik Jual</strong>. Dengan mendaftarkan diri dan membuat akun sebagai Pemilik Usaha (Owner), Anda menyatakan telah membaca, memahami, dan menyetujui seluruh isi Syarat & Ketentuan ini. Aplikasi ini dirancang khusus sebagai solusi Point of Sales (POS) manajemen transaksi untuk mendukung perkembangan UMKM di Indonesia.
+              Selamat datang di aplikasi <strong>Hisaba</strong>. Dengan mendaftarkan diri dan membuat akun sebagai Pemilik Usaha (Owner), Anda menyatakan telah membaca, memahami, dan menyetujui seluruh isi Syarat & Ketentuan ini. Aplikasi ini dirancang khusus sebagai solusi Point of Sales (POS) manajemen transaksi untuk mendukung perkembangan UMKM di Indonesia.
             </p>
           </section>
 
@@ -92,7 +92,7 @@ function TermsAndConditions() {
               5. Batasan Tanggung Jawab
             </h3>
             <p>
-              Pengembang Titik Jual berkomitmen memberikan performa sistem yang optimal dan stabil. Namun, kami tidak bertanggung jawab atas kerugian akibat kelalaian pengguna dalam menjaga kerahasiaan sandi akun, gangguan perangkat keras milik pengguna, atau kendala jaringan internet di lokasi operasional usaha.
+              Pengembang Hisaba berkomitmen memberikan performa sistem yang optimal dan stabil. Namun, kami tidak bertanggung jawab atas kerugian akibat kelalaian pengguna dalam menjaga kerahasiaan sandi akun, gangguan perangkat keras milik pengguna, atau kendala jaringan internet di lokasi operasional usaha.
             </p>
           </section>
 
@@ -113,7 +113,7 @@ function TermsAndConditions() {
         {/* Footer */}
         <footer className="w-full text-center pt-10 pb-4">
           <p className="text-xs text-slate-400 font-medium">
-            © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+            © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
           </p>
         </footer>
 

@@ -114,7 +114,7 @@ export default function AdminBottomNav() {
           </div>
           <div className="min-w-0">
             <h2 className="text-xs lg:text-sm font-black tracking-wider uppercase truncate">
-              POS Titik Jual
+              POS Hisaba
             </h2>
             <span className="text-[10px] text-emerald-400 font-bold block truncate">
               Panel Operasional Admin

@@ -116,8 +116,8 @@ function Register() {
 
           <div className="flex flex-col items-center justify-center text-center">
             <div className="text-2xl font-black tracking-tight text-white flex items-center gap-0.5">
-              <span className="text-gray-900">titik</span>
-              <span className="text-white">jual.</span>
+              <span className="text-gray-900">hi</span>
+              <span className="text-white">saba.</span>
             </div>
           </div>
 
@@ -183,7 +183,7 @@ function Register() {
                 Informasi Pemilik Usaha &amp; Outlet
               </h3>
               <p className="text-sm text-gray-500">
-                Data ini digunakan untuk akun admin utama/pemilik bisnis Titik Jual Anda.
+                Data ini digunakan untuk akun admin utama/pemilik bisnis Hisaba Anda.
               </p>
             </div>
 
@@ -378,7 +378,7 @@ function Register() {
                   >
                     Syarat &amp; Ketentuan
                   </span>{' '}
-                  serta Kebijakan Privasi Penggunaan Aplikasi Titik Jual.
+                  serta Kebijakan Privasi Penggunaan Aplikasi Hisaba.
                 </label>
               </div>
 
@@ -417,12 +417,12 @@ function Register() {
               </div>
               <h4 className="text-base font-semibold text-gray-900 mb-2">Data Aman Tersimpan</h4>
               <p className="text-sm text-gray-500">
-                Kami menggunakan enkripsi tingkat tinggi untuk memastikan data pribadi dan bisnis Anda aman bersama Titik Jual.
+                Kami menggunakan enkripsi tingkat tinggi untuk memastikan data pribadi dan bisnis Anda aman bersama Hisaba.
               </p>
             </div>
             <div className="text-center pb-2">
               <p className="text-xs text-gray-400 font-medium">
-                © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+                © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
               </p>
             </div>
           </div>

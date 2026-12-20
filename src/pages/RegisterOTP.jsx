@@ -18,17 +18,26 @@ function RegisterOTP() {
 
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
-      if (error) {
-        setErrorMessage(error.message);
-      } else if (
-        data.session?.user.email_confirmed_at &&
-        data.session.user.email?.toLowerCase() === userEmail.toLowerCase()
-      ) {
-        setOtpVerified(true);
+    const checkSession = async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!active) return;
+        if (error) {
+          console.error('Gagal memeriksa sesi verifikasi OTP:', error);
+          setErrorMessage(error.message);
+        } else if (
+          data.session?.user.email_confirmed_at &&
+          data.session.user.email?.toLowerCase() === userEmail.toLowerCase()
+        ) {
+          setOtpVerified(true);
+        }
+      } catch (error) {
+        if (!active) return;
+        console.error('Gagal memeriksa sesi verifikasi OTP:', error);
+        setErrorMessage(error?.message || 'Sesi verifikasi tidak dapat diperiksa.');
       }
-    });
+    };
+    checkSession();
 
     return () => {
       active = false;
@@ -54,7 +63,8 @@ function RegisterOTP() {
       setOtpSent(true);
       sessionStorage.setItem('registrationOtpSent', 'true');
     } catch (err) {
-      setErrorMessage(err.message || 'Kode verifikasi gagal dikirim.');
+      console.error('Gagal mengirim ulang OTP pendaftaran:', err);
+      setErrorMessage(err?.message || 'Kode verifikasi gagal dikirim.');
     } finally {
       setSending(false);
     }
@@ -95,7 +105,8 @@ function RegisterOTP() {
           .select('id')
           .eq('id', verifiedUser.id)
           .maybeSingle();
-        if (lookupError || !existingProfile) throw profileError;
+        if (lookupError) throw lookupError;
+        if (!existingProfile) throw profileError;
       }
 
       localStorage.setItem('owner_id', registration.owner_id);
@@ -110,7 +121,8 @@ function RegisterOTP() {
 
       navigate('/register-plan');
     } catch (err) {
-      setErrorMessage(err.message || 'Kode verifikasi tidak valid atau sudah kedaluwarsa.');
+      console.error('Gagal memverifikasi OTP pendaftaran:', err);
+      setErrorMessage(err?.message || 'Kode verifikasi tidak valid atau sudah kedaluwarsa.');
     } finally {
       setLoading(false);
     }
@@ -133,8 +145,8 @@ function RegisterOTP() {
           
           <div className="flex flex-col items-center justify-center text-center">
             <div className="text-2xl font-black tracking-tight text-white flex items-center gap-0.5">
-              <span className="text-gray-900">titik</span>
-              <span className="text-white">jual.</span>
+              <span className="text-gray-900">hi</span>
+              <span className="text-white">saba.</span>
             </div>
           </div>
           
@@ -233,7 +245,7 @@ function RegisterOTP() {
           {/* Subtle Footer Signature */}
           <footer className="w-full text-center py-6">
             <p className="text-xs text-slate-400">
-              © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+              © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
             </p>
           </footer>
 

@@ -49,7 +49,7 @@ function RegisterSuccess() {
       {/* Footer Signature */}
       <footer className="text-center mt-8">
         <p className="text-xs text-gray-400 font-medium">
-          © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+          © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
         </p>
       </footer>
     </div>

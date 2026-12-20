@@ -19,9 +19,9 @@ function Login() {
 
           {/* Main Logo Wordmark */}
           <div className="flex items-baseline justify-center text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight mb-3 text-white drop-shadow-sm" style={{ letterSpacing: '-0.04em' }}>
-            <span className="text-[#1A1F24] font-black">titik</span>
+            <span className="text-[#1A1F24] font-black">hi</span>
             <span className="text-white font-extrabold flex items-baseline">
-              jual
+              saba
               <span className="inline-block w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full bg-white ml-0.5 mb-1 lg:mb-1.5"></span>
             </span>
           </div>
@@ -93,7 +93,7 @@ function Login() {
           {/* Footer Copyright */}
           <footer className="border-t border-slate-100 pt-4 text-center">
             <p className="text-[11px] text-slate-400 font-medium">
-              © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+              © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
             </p>
           </footer>
         </div>

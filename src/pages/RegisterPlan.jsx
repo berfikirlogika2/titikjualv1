@@ -94,8 +94,8 @@ function RegisterPlan() {
 
           <div className="flex flex-col items-center">
             <div className="flex items-center text-white tracking-tight">
-              <span className="text-2xl font-bold tracking-tight">titik</span>
-              <span className="text-2xl font-bold tracking-tight text-white/95">jual</span>
+              <span className="text-2xl font-bold tracking-tight">hi</span>
+              <span className="text-2xl font-bold tracking-tight text-white/95">saba</span>
               <span className="w-2 h-2 rounded-full bg-white ml-0.5 inline-block"></span>
             </div>
           </div>
@@ -427,7 +427,7 @@ function RegisterPlan() {
 
           <div className="text-center pt-5 mt-3 border-t border-[#E9EBED]/60">
             <p className="text-[10px] text-[#86899B]">
-              © 2026 Titik Jual • Solusi Pintar Manajemen Transaksi
+              © 2026 Hisaba • Solusi Pintar Manajemen Transaksi
             </p>
           </div>
         </main>

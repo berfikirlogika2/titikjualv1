@@ -1424,7 +1424,7 @@ export default function OwnerDashboard() {
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center gap-2">
                 <Info size={18} className="text-[#01A684]" />
-                <h3 className="text-sm font-black text-[#181b2b]">Tentang Titik Jual POS</h3>
+                <h3 className="text-sm font-black text-[#181b2b]">Tentang Hisaba POS</h3>
               </div>
               <button
                 type="button"
@@ -1441,7 +1441,7 @@ export default function OwnerDashboard() {
                   <CheckCircle2 size={14} className="text-[#01A684]" /> Tujuan Aplikasi
                 </strong>
                 <p>
-                  <strong>Titik Jual POS</strong> dibuat untuk membantu pengelolaan operasional
+                  <strong>Hisaba POS</strong> dibuat untuk membantu pengelolaan operasional
                   usaha—mencakup transaksi penjualan/pengeluaran, stok produk &amp; bahan baku,
                   estimasi pengeluaran &amp; komisi staf, hingga pemantauan laporan keuangan.
                 </p>
@@ -1472,7 +1472,7 @@ export default function OwnerDashboard() {
                   <Mail size={14} className="text-[#01A684]" /> Informasi Developer &amp; Kontak
                 </strong>
                 <p className="text-[11px] text-gray-600">
-                  Developer: <strong>Tim Pengembang Titik Jual POS</strong>
+                  Developer: <strong>Tim Pengembang Hisaba POS</strong>
                   <br />
                   Kontak &amp; Dukungan: Hubungi administrator/pengembang aplikasi melalui kanal
                   resmi dukungan outlet.
