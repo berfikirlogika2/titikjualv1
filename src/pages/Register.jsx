@@ -4,15 +4,6 @@ import { supabase } from '../supabaseClient';
 
 const RESEND_COOLDOWN_MS = 60_000;
 
-// Fungsi helper hash password aman SHA-256
-async function hashPassword(plainPassword) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(plainPassword);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 function Register() {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
@@ -59,17 +50,14 @@ function Register() {
         formData.namaToko.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'toko';
       const randomThreeDigits = Math.floor(100 + Math.random() * 900);
       const customOwnerId = `${cleanStoreName}_${randomThreeDigits}`;
-      const securePassword = await hashPassword(formData.password);
 
       const payload = {
         owner_id: customOwnerId,
-        store_name: formData.namaToko.trim(),
         full_name: formData.fullName.trim(),
         username: formData.username.trim(),
         email: formData.email.trim(),
         phone: formData.phone.trim(),
         role: 'owner',
-        password: securePassword,
         subscription_plan: 'pending',
         subscription_status: 'inactive',
       };
@@ -92,7 +80,7 @@ function Register() {
       localStorage.setItem('regEmail', payload.email);
       alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
 
-      navigate('/register-otp');
+      navigate('/register-otp', { state: { email: payload.email } });
     } catch (error) {
       console.error('Gagal Mendaftar:', error.message);
       alert('Gagal Mendaftar: ' + error.message);

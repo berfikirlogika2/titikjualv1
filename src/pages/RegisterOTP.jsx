@@ -1,14 +1,16 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
 const RESEND_COOLDOWN_MS = 60_000;
 const RESEND_COOLDOWN_KEY = 'registrationOtpCooldownUntil';
 
 function RegisterOTP() {
+  const location = useLocation();
   const navigate = useNavigate();
-  const userEmail = localStorage.getItem('regEmail') || '';
-  const [verificationCode, setVerificationCode] = useState('');
+  const userEmail = location.state?.email || localStorage.getItem('regEmail') || '';
+  const [otpDigits, setOtpDigits] = useState(() => Array(6).fill(''));
+  const otpInputRefs = useRef([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [otpSent, setOtpSent] = useState(() => sessionStorage.getItem('registrationOtpSent') === 'true');
@@ -17,7 +19,7 @@ function RegisterOTP() {
     return Number.isFinite(storedUntil) ? storedUntil : 0;
   });
   const [clock, setClock] = useState(0);
-  const [otpVerified, setOtpVerified] = useState(false);
+  const token = otpDigits.join('');
   const [successMessage, setSuccessMessage] = useState(() =>
     sessionStorage.getItem('registrationOtpSent') === 'true'
       ? 'Kode verifikasi telah dikirim ke email Anda.'
@@ -31,34 +33,6 @@ function RegisterOTP() {
   const hasPendingRegistration = Boolean(sessionStorage.getItem('pendingRegistration'));
   const cooldownChecking = Boolean(cooldownUntil && !clock);
   const cooldownSeconds = clock ? Math.max(0, Math.ceil((cooldownUntil - clock) / 1000)) : 0;
-
-  useEffect(() => {
-    let active = true;
-    const checkSession = async () => {
-      try {
-        const { data, error } = await supabase.auth.getSession();
-        if (!active) return;
-        if (error) {
-          console.error('Gagal memeriksa sesi verifikasi OTP:', error);
-          setErrorMessage(error.message);
-        } else if (
-          data.session?.user.email_confirmed_at &&
-          data.session.user.email?.toLowerCase() === userEmail.toLowerCase()
-        ) {
-          setOtpVerified(true);
-        }
-      } catch (error) {
-        if (!active) return;
-        console.error('Gagal memeriksa sesi verifikasi OTP:', error);
-        setErrorMessage(error?.message || 'Sesi verifikasi tidak dapat diperiksa.');
-      }
-    };
-    checkSession();
-
-    return () => {
-      active = false;
-    };
-  }, [userEmail]);
 
   useEffect(() => {
     if (!cooldownUntil) return undefined;
@@ -88,11 +62,55 @@ function RegisterOTP() {
     return JSON.parse(savedRegistration);
   };
 
+  const handleOtpChange = (index, value) => {
+    const digits = value.replace(/\D/g, '');
+    if (digits.length > 1) {
+      const nextDigits = Array(6).fill('');
+      digits.slice(0, 6).split('').forEach((digit, digitIndex) => {
+        nextDigits[digitIndex] = digit;
+      });
+      setOtpDigits(nextDigits);
+      otpInputRefs.current[Math.min(digits.length, 5)]?.focus();
+      return;
+    }
+
+    const nextDigits = [...otpDigits];
+    nextDigits[index] = digits.slice(-1);
+    setOtpDigits(nextDigits);
+    if (digits && index < 5) otpInputRefs.current[index + 1]?.focus();
+  };
+
+  const handleOtpPaste = (event) => {
+    const digits = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!digits) return;
+
+    event.preventDefault();
+    const nextDigits = Array(6).fill('');
+    digits.split('').forEach((digit, index) => {
+      nextDigits[index] = digit;
+    });
+    setOtpDigits(nextDigits);
+    otpInputRefs.current[Math.min(digits.length, 5)]?.focus();
+  };
+
+  const handleOtpKeyDown = (index, event) => {
+    if (event.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      event.preventDefault();
+      const nextDigits = [...otpDigits];
+      nextDigits[index - 1] = '';
+      setOtpDigits(nextDigits);
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (event.key === 'ArrowLeft' && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (event.key === 'ArrowRight' && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
   const handleResendCode = async () => {
     if (
       sending ||
       loading ||
-      otpVerified ||
       cooldownChecking ||
       cooldownSeconds > 0 ||
       !userEmail ||
@@ -129,6 +147,12 @@ function RegisterOTP() {
 
   const handleVerify = async (e) => {
     e.preventDefault();
+    if (!/^\d{6}$/.test(token)) {
+      setSuccessMessage('');
+      setErrorMessage('Kode OTP harus terdiri dari 6 angka.');
+      return;
+    }
+
     setLoading(true);
     setErrorMessage('');
     setSuccessMessage('');
@@ -136,47 +160,55 @@ function RegisterOTP() {
       const registration = getPendingRegistration();
       const email = String(registration.email || userEmail).trim();
       if (!email) throw new Error('Email pendaftaran tidak ditemukan.');
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) throw sessionError;
 
-      let verifiedUser = sessionData.session?.user;
-      if (
-        !verifiedUser?.email_confirmed_at ||
-        verifiedUser.email?.toLowerCase() !== email.toLowerCase()
-      ) {
-        const token = verificationCode.trim();
-        if (!/^\d{6}$/.test(token)) {
-          throw new Error('Kode OTP harus terdiri dari 6 angka.');
-        }
-        const { data: verificationData, error: verificationError } = await supabase.auth.verifyOtp({
-          email,
-          token,
-          type: 'signup',
-        });
-        if (verificationError) throw verificationError;
-        verifiedUser = verificationData.user;
+      if (token.length !== 6 || !/^\d{6}$/.test(token)) {
+        throw new Error('Kode OTP harus terdiri dari 6 angka.');
       }
+
+      const { data: verificationData, error: verificationError } = await supabase.auth.verifyOtp({
+        email,
+        token,
+        type: 'signup',
+      });
+      if (verificationError) throw verificationError;
+      const verifiedUser = verificationData.user;
       if (!verifiedUser?.id || !verifiedUser.email_confirmed_at) {
         throw new Error('Verifikasi tidak mengembalikan identitas pengguna.');
       }
-      setOtpVerified(true);
+      const profileUserId = verifiedUser.id;
 
-      const profilePayload = { ...registration, id: verifiedUser.id };
+      const profilePayload = {
+        id: profileUserId,
+        owner_id: registration.owner_id,
+        full_name: registration.full_name,
+        username: registration.username,
+        email: registration.email,
+        phone: registration.phone,
+        role: registration.role,
+        subscription_plan: registration.subscription_plan,
+        subscription_status: registration.subscription_status,
+      };
       const { error: profileError } = await supabase.from('profiles').insert([profilePayload]);
       if (profileError) {
+        console.error('Gagal menyimpan profil pendaftaran:', {
+          message: profileError.message,
+          details: profileError.details,
+          hint: profileError.hint,
+          code: profileError.code,
+        });
         const { data: existingProfile, error: lookupError } = await supabase
           .from('profiles')
           .select('id')
-          .eq('id', verifiedUser.id)
+          .eq('id', profileUserId)
           .maybeSingle();
         if (lookupError) throw lookupError;
         if (!existingProfile) throw profileError;
       }
 
       localStorage.setItem('owner_id', registration.owner_id);
-      localStorage.setItem('regProfileId', verifiedUser.id);
+      localStorage.setItem('regProfileId', profileUserId);
       localStorage.setItem('regEmail', registration.email);
-      localStorage.setItem('active_user_id', verifiedUser.id);
+      localStorage.setItem('active_user_id', profileUserId);
       localStorage.setItem('active_role', registration.role);
       localStorage.setItem('active_name', registration.full_name);
       localStorage.setItem('active_username', registration.username);
@@ -253,22 +285,33 @@ function RegisterOTP() {
                 Kode hanya dapat diverifikasi melalui layanan email Supabase.
               </p>
 
-              <input
-                aria-label="Kode verifikasi email"
-                id="otp-code"
-                name="token"
-                autoComplete="one-time-code"
-                inputMode="numeric"
-                maxLength={6}
-                minLength={6}
-                pattern="[0-9]{6}"
-                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="Masukkan kode OTP"
-                required={!otpVerified}
-                value={verificationCode}
-                disabled={otpVerified}
-                className="w-full rounded-xl border border-slate-200 px-4 py-3 text-center text-lg tracking-[0.3em] outline-none focus:border-[#01A684]"
-              />
+              <div
+                role="group"
+                aria-label="Kode verifikasi 6 digit"
+                className="flex w-full max-w-[360px] gap-1.5 sm:gap-2"
+                onPaste={handleOtpPaste}
+              >
+                {otpDigits.map((digit, index) => (
+                  <input
+                    key={`otp-digit-${index + 1}`}
+                    ref={(element) => {
+                      otpInputRefs.current[index] = element;
+                    }}
+                    aria-label={`Digit ${index + 1} dari 6`}
+                    id={`otp-digit-${index + 1}`}
+                    name={`otp-digit-${index + 1}`}
+                    autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                    inputMode="numeric"
+                    maxLength={1}
+                    pattern="[0-9]"
+                    required
+                    value={digit}
+                    onChange={(event) => handleOtpChange(index, event.target.value)}
+                    onKeyDown={(event) => handleOtpKeyDown(index, event)}
+                    className="h-12 min-w-0 flex-1 rounded-xl border border-slate-200 text-center text-xl font-semibold outline-none focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 disabled:bg-slate-100"
+                  />
+                ))}
+              </div>
 
               {errorMessage && (
                 <p className="text-xs text-red-600 text-center" role="alert">
@@ -284,10 +327,15 @@ function RegisterOTP() {
               <button
                 className="w-full mt-2 py-3.5 px-6 bg-[#01A684] hover:bg-[#018f71] text-white rounded-xl font-semibold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all cursor-pointer border-0 disabled:opacity-50" 
                 type="submit"
-                disabled={loading || !userEmail || !sessionStorage.getItem('pendingRegistration')}
+                disabled={
+                  loading ||
+                  !/^\d{6}$/.test(token) ||
+                  !userEmail ||
+                  !hasPendingRegistration
+                }
               >
                 <span>
-                  {loading ? 'Memproses...' : otpVerified ? 'Selesaikan Pendaftaran' : 'Verifikasi & Lanjutkan'}
+                  {loading ? 'Memproses...' : 'Verifikasi & Selesaikan Pendaftaran'}
                 </span>
                 <span className="material-symbols-outlined text-base">arrow_forward</span>
               </button>
@@ -299,7 +347,6 @@ function RegisterOTP() {
               disabled={
                 sending ||
                 loading ||
-                otpVerified ||
                 cooldownChecking ||
                 cooldownSeconds > 0 ||
                 !userEmail ||
