@@ -32,29 +32,36 @@ import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 
 const getActiveOwnerId = async () => {
-  const localId = localStorage.getItem('owner_id');
-  if (localId && localId.trim() !== '') return localId;
-
   const {
     data: { session },
+    error: sessionError,
   } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
 
   if (session?.user) {
-    const metaOwner = session.user.user_metadata?.owner_id;
-    if (metaOwner) {
-      localStorage.setItem('owner_id', metaOwner);
-      return metaOwner;
-    }
-    const { data: prof } = await supabase
+    const { data: prof, error: profileError } = await supabase
       .from('profiles')
       .select('owner_id')
       .eq('id', session.user.id)
       .maybeSingle();
-    if (prof?.owner_id) {
-      localStorage.setItem('owner_id', prof.owner_id);
-      return prof.owner_id;
+    if (profileError) throw profileError;
+
+    const profileOwnerId = prof?.owner_id;
+    if (profileOwnerId && profileOwnerId.trim() !== '') {
+      localStorage.setItem('owner_id', profileOwnerId);
+      return profileOwnerId;
     }
+
+    const metaOwner = session.user.user_metadata?.owner_id;
+    if (metaOwner && metaOwner.trim() !== '') {
+      localStorage.setItem('owner_id', metaOwner);
+      return metaOwner;
+    }
+  } else {
+    const localId = localStorage.getItem('owner_id');
+    if (localId && localId.trim() !== '') return localId;
   }
+
   throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
 };
 
@@ -89,6 +96,7 @@ export default function OwnerDashboard() {
   const navigate = useNavigate();
   const [activeFilter, setActiveFilter] = useState('Bulan');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [notificationStatus, setNotificationStatus] = useState(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default'
   );
@@ -198,13 +206,14 @@ export default function OwnerDashboard() {
   }, []);
 
   const resolveOwnerIdentity = useCallback(async (currentOwnerId) => {
-    const { data: ownerProf } = await supabase
+    const { data: ownerProf, error: ownerProfileError } = await supabase
       .from('profiles')
       .select('full_name, username, role')
       .eq('owner_id', currentOwnerId)
       .ilike('role', 'owner')
       .limit(1)
       .maybeSingle();
+    if (ownerProfileError) throw ownerProfileError;
 
     if (ownerProf?.full_name || ownerProf?.username) {
       return ownerProf.full_name || ownerProf.username;
@@ -213,14 +222,17 @@ export default function OwnerDashboard() {
     const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
     const {
       data: { session },
+      error: sessionError,
     } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
 
     if (session?.user) {
-      const { data: userProf } = await supabase
+      const { data: userProf, error: userProfileError } = await supabase
         .from('profiles')
         .select('full_name, role')
         .eq('id', session.user.id)
         .maybeSingle();
+      if (userProfileError) throw userProfileError;
 
       if (String(userProf?.role || '').toLowerCase() === 'owner' && userProf?.full_name) {
         return userProf.full_name;
@@ -236,6 +248,7 @@ export default function OwnerDashboard() {
 
   const loadDashboardAll = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const currentOwnerId = await getActiveOwnerId();
       await loadExtraDrawerData(currentOwnerId);
@@ -275,17 +288,7 @@ export default function OwnerDashboard() {
 
       const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
 
-      const [
-        { data: txs },
-        { data: payoutsInPeriod },
-        { data: monthlyTxs },
-        { data: staffData },
-        { data: estData },
-        { count: prodCount },
-        { count: bahanCount },
-        { count: diskonCount },
-        { count: stafCount },
-      ] = await Promise.all([
+      const dashboardResults = await Promise.all([
         txQuery,
         payoutQuery,
         supabase
@@ -300,6 +303,20 @@ export default function OwnerDashboard() {
         supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
         supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
       ]);
+      const queryError = dashboardResults.find((result) => result.error)?.error;
+      if (queryError) throw queryError;
+
+      const [
+        { data: txs },
+        { data: payoutsInPeriod },
+        { data: monthlyTxs },
+        { data: staffData },
+        { data: estData },
+        { count: prodCount },
+        { count: bahanCount },
+        { count: diskonCount },
+        { count: stafCount },
+      ] = dashboardResults;
 
       let totalOmzet = 0;
       let totalKeluarDariTx = 0;
@@ -443,7 +460,9 @@ export default function OwnerDashboard() {
         ],
       });
     } catch (err) {
-      console.error('Gagal mengambil data dashboard owner:', err.message);
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Gagal mengambil data dashboard owner:', message);
+      setLoadError(message);
     } finally {
       setLoading(false);
     }
@@ -623,6 +642,11 @@ export default function OwnerDashboard() {
       </header>
 
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
+        {loadError && (
+          <p className="lg:col-span-12 w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            Gagal memuat data dashboard: {loadError}
+          </p>
+        )}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
           <div className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl p-4 lg:p-6 border border-white/90 shadow-xs relative overflow-hidden">
             <div className="flex justify-between items-start mb-1">

@@ -150,6 +150,7 @@ export default function OwnerLaporan() {
   const [downloadFormat, setDownloadFormat] = useState('pdf');
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [chartSeries, setChartSeries] = useState([]);
 
   const [reportData, setReportData] = useState({
@@ -178,35 +179,43 @@ export default function OwnerLaporan() {
   };
 
   const getActiveOwnerId = async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
     const {
       data: { session },
+      error: sessionError,
     } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
 
     if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
+      const { data: prof, error: profileError } = await supabase
         .from('profiles')
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
+      if (profileError) throw profileError;
+
+      const profileOwnerId = prof?.owner_id;
+      if (profileOwnerId && profileOwnerId.trim() !== '') {
+        localStorage.setItem('owner_id', profileOwnerId);
+        return profileOwnerId;
       }
+
+      const metaOwner = session.user.user_metadata?.owner_id;
+      if (metaOwner && metaOwner.trim() !== '') {
+        localStorage.setItem('owner_id', metaOwner);
+        return metaOwner;
+      }
+    } else {
+      const localId = localStorage.getItem('owner_id');
+      if (localId && localId.trim() !== '') return localId;
     }
+
     throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
   };
 
   useEffect(() => {
     const fetchReportsAndAssets = async () => {
       setLoading(true);
+      setLoadError('');
       try {
         const currentOwnerId = await getActiveOwnerId();
         const now = new Date();
@@ -245,13 +254,17 @@ export default function OwnerLaporan() {
           txQuery = txQuery.lte('created_at', `${endDate}T23:59:59`);
         }
 
+        const reportResults = await Promise.all([
+          txQuery,
+          supabase.from('products').select('*').eq('owner_id', currentOwnerId),
+          supabase.from('ingredients').select('*').eq('owner_id', currentOwnerId),
+          supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
+        ]);
+        const queryError = reportResults.find((result) => result.error)?.error;
+        if (queryError) throw queryError;
+
         const [{ data: txs }, { data: prodData }, { data: bahanData }, { data: payoutRows }] =
-          await Promise.all([
-            txQuery,
-            supabase.from('products').select('*').eq('owner_id', currentOwnerId),
-            supabase.from('ingredients').select('*').eq('owner_id', currentOwnerId),
-            supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
-          ]);
+          reportResults;
 
         const txData = txs || [];
 
@@ -495,7 +508,9 @@ export default function OwnerLaporan() {
               : [{ title: 'Belum ada transaksi', desc: 'Sistem POS siap mencatat', amount: 'Rp 0' }],
         });
       } catch (err) {
-        console.error('Gagal memproses data laporan:', err.message);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Gagal memproses data laporan:', message);
+        setLoadError(message);
       } finally {
         setLoading(false);
       }
@@ -562,6 +577,11 @@ export default function OwnerLaporan() {
       </header>
 
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
+        {loadError && (
+          <p className="lg:col-span-12 w-full rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            Gagal memuat laporan keuangan: {loadError}
+          </p>
+        )}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
           <div className="bg-white/60 backdrop-blur-md p-1.5 rounded-2xl border border-white/80 flex shadow-2xs gap-1">
             {['Hari Ini', 'Bulan Ini', 'Tahun Ini'].map((tab) => (

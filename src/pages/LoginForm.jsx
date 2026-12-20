@@ -28,21 +28,50 @@ function LoginForm() {
     setIsLoading(true);
     try {
       const cleanUsername = username.trim();
-      const hashedInputPassword = await hashPassword(password);
+      let data;
+      let authSessionEstablished = false;
 
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('username', cleanUsername)
-        .eq('password', hashedInputPassword)
-        .maybeSingle();
+      if (cleanUsername.includes('@')) {
+        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+          email: cleanUsername,
+          password,
+        });
+        if (authError) throw authError;
+        if (!authData.user?.id) {
+          throw new Error('Autentikasi tidak mengembalikan identitas pengguna.');
+        }
 
-      if (error) {
-        throw new Error('Gagal memeriksa akun: ' + error.message);
-      }
+        const { data: profile, error: profileError } = await supabase
+          .from('profiles')
+          .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan')
+          .eq('id', authData.user.id)
+          .maybeSingle();
+        if (profileError) {
+          throw new Error('Login Auth berhasil, tetapi profil akun tidak dapat dibaca: ' + profileError.message);
+        }
+        if (!profile) {
+          throw new Error('Login Auth berhasil, tetapi profil aplikasi belum tersedia untuk akun ini.');
+        }
 
-      if (!data) {
-        throw new Error('Username atau kata sandi salah!');
+        data = profile;
+        authSessionEstablished = true;
+      } else {
+        const hashedInputPassword = await hashPassword(password);
+        const { data: legacyProfile, error: profileError } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('username', cleanUsername)
+          .eq('password', hashedInputPassword)
+          .maybeSingle();
+
+        if (profileError) {
+          throw new Error('Gagal memeriksa akun lama: ' + profileError.message);
+        }
+        if (!legacyProfile) {
+          throw new Error('Username atau kata sandi salah!');
+        }
+
+        data = legacyProfile;
       }
 
       const normalizedRole = String(data.role || '').trim().toLowerCase();
@@ -50,8 +79,7 @@ function LoginForm() {
         throw new Error('Peran akun ini tidak memiliki akses untuk masuk ke aplikasi.');
       }
 
-      let authSessionEstablished = false;
-      if (data.email) {
+      if (!authSessionEstablished && data.email) {
         const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
           email: data.email,
           password,
@@ -69,7 +97,7 @@ function LoginForm() {
             'Kredensial profil valid, tetapi sesi Supabase Auth tidak tersedia; menggunakan kompatibilitas login lama.'
           );
         }
-      } else {
+      } else if (!authSessionEstablished) {
         console.warn('Akun lama tidak memiliki email; sesi Supabase Auth tidak dapat dibuat.');
       }
 
@@ -177,7 +205,7 @@ function LoginForm() {
         <form className="flex flex-col gap-4 w-full" onSubmit={handleSubmit}>
           <div className="flex flex-col gap-1.5 text-left">
             <label className="text-xs font-semibold text-slate-700 tracking-wide" htmlFor="username">
-              Nama Pengguna / Username
+              Email atau Username
             </label>
             <div className="relative flex items-center">
               <span className="material-symbols-outlined absolute left-3.5 text-slate-400 text-[20px] pointer-events-none">
@@ -188,7 +216,7 @@ function LoginForm() {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Masukkan username..."
+                placeholder="Masukkan email atau username..."
                 className="w-full pl-11 pr-4 py-3 bg-[#F1F2F6] border border-transparent rounded-xl text-sm text-slate-900 focus:bg-white focus:border-[#01A684] focus:ring-2 focus:ring-[#01A684]/20 outline-none transition-all"
                 required
               />
