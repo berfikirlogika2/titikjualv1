@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
+const RESEND_COOLDOWN_MS = 60_000;
+const RESEND_COOLDOWN_KEY = 'registrationOtpCooldownUntil';
+
 function RegisterOTP() {
   const navigate = useNavigate();
   const userEmail = localStorage.getItem('regEmail') || '';
@@ -9,12 +12,25 @@ function RegisterOTP() {
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [otpSent, setOtpSent] = useState(() => sessionStorage.getItem('registrationOtpSent') === 'true');
+  const [cooldownUntil, setCooldownUntil] = useState(() => {
+    const storedUntil = Number(sessionStorage.getItem(RESEND_COOLDOWN_KEY));
+    return Number.isFinite(storedUntil) ? storedUntil : 0;
+  });
+  const [clock, setClock] = useState(0);
   const [otpVerified, setOtpVerified] = useState(false);
+  const [successMessage, setSuccessMessage] = useState(() =>
+    sessionStorage.getItem('registrationOtpSent') === 'true'
+      ? 'Kode verifikasi telah dikirim ke email Anda.'
+      : ''
+  );
   const [errorMessage, setErrorMessage] = useState(() =>
     sessionStorage.getItem('pendingRegistration')
       ? ''
       : 'Data pendaftaran tidak ditemukan. Silakan mulai pendaftaran kembali.'
   );
+  const hasPendingRegistration = Boolean(sessionStorage.getItem('pendingRegistration'));
+  const cooldownChecking = Boolean(cooldownUntil && !clock);
+  const cooldownSeconds = clock ? Math.max(0, Math.ceil((cooldownUntil - clock) / 1000)) : 0;
 
   useEffect(() => {
     let active = true;
@@ -44,6 +60,26 @@ function RegisterOTP() {
     };
   }, [userEmail]);
 
+  useEffect(() => {
+    if (!cooldownUntil) return undefined;
+
+    const updateCooldown = () => {
+      const currentTime = Date.now();
+      setClock(currentTime);
+      if (currentTime >= cooldownUntil) {
+        sessionStorage.removeItem(RESEND_COOLDOWN_KEY);
+        setCooldownUntil(0);
+      }
+    };
+    const initialTimerId = setTimeout(updateCooldown, 0);
+    const timerId = setInterval(updateCooldown, 1000);
+
+    return () => {
+      clearTimeout(initialTimerId);
+      clearInterval(timerId);
+    };
+  }, [cooldownUntil]);
+
   const getPendingRegistration = () => {
     const savedRegistration = sessionStorage.getItem('pendingRegistration');
     if (!savedRegistration) {
@@ -53,15 +89,36 @@ function RegisterOTP() {
   };
 
   const handleResendCode = async () => {
+    if (
+      sending ||
+      loading ||
+      otpVerified ||
+      cooldownChecking ||
+      cooldownSeconds > 0 ||
+      !userEmail ||
+      !hasPendingRegistration
+    ) {
+      return;
+    }
+
     setSending(true);
     setErrorMessage('');
+    setSuccessMessage('');
     try {
       const registration = getPendingRegistration();
-      const { error } = await supabase.auth.resend({ type: 'signup', email: registration.email });
+      const email = String(registration.email || '').trim();
+      if (!email) throw new Error('Email pendaftaran tidak ditemukan.');
+
+      const { error } = await supabase.auth.resend({ type: 'signup', email });
       if (error) throw error;
 
+      const nextCooldownUntil = Date.now() + RESEND_COOLDOWN_MS;
+      sessionStorage.setItem(RESEND_COOLDOWN_KEY, String(nextCooldownUntil));
+      setCooldownUntil(nextCooldownUntil);
+      setClock(Date.now());
       setOtpSent(true);
       sessionStorage.setItem('registrationOtpSent', 'true');
+      setSuccessMessage(`Kode verifikasi baru telah dikirim ke ${email}.`);
     } catch (err) {
       console.error('Gagal mengirim ulang OTP pendaftaran:', err);
       setErrorMessage(err?.message || 'Kode verifikasi gagal dikirim.');
@@ -74,19 +131,26 @@ function RegisterOTP() {
     e.preventDefault();
     setLoading(true);
     setErrorMessage('');
+    setSuccessMessage('');
     try {
       const registration = getPendingRegistration();
+      const email = String(registration.email || userEmail).trim();
+      if (!email) throw new Error('Email pendaftaran tidak ditemukan.');
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
 
       let verifiedUser = sessionData.session?.user;
       if (
         !verifiedUser?.email_confirmed_at ||
-        verifiedUser.email?.toLowerCase() !== userEmail.toLowerCase()
+        verifiedUser.email?.toLowerCase() !== email.toLowerCase()
       ) {
+        const token = verificationCode.trim();
+        if (!/^\d{6}$/.test(token)) {
+          throw new Error('Kode OTP harus terdiri dari 6 angka.');
+        }
         const { data: verificationData, error: verificationError } = await supabase.auth.verifyOtp({
-          email: userEmail,
-          token: verificationCode.trim(),
+          email,
+          token,
           type: 'signup',
         });
         if (verificationError) throw verificationError;
@@ -118,6 +182,7 @@ function RegisterOTP() {
       localStorage.setItem('active_username', registration.username);
       sessionStorage.removeItem('pendingRegistration');
       sessionStorage.removeItem('registrationOtpSent');
+      sessionStorage.removeItem(RESEND_COOLDOWN_KEY);
 
       navigate('/register-plan');
     } catch (err) {
@@ -190,10 +255,14 @@ function RegisterOTP() {
 
               <input
                 aria-label="Kode verifikasi email"
+                id="otp-code"
+                name="token"
                 autoComplete="one-time-code"
                 inputMode="numeric"
-                maxLength={8}
-                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, ''))}
+                maxLength={6}
+                minLength={6}
+                pattern="[0-9]{6}"
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="Masukkan kode OTP"
                 required={!otpVerified}
                 value={verificationCode}
@@ -204,6 +273,11 @@ function RegisterOTP() {
               {errorMessage && (
                 <p className="text-xs text-red-600 text-center" role="alert">
                   {errorMessage}
+                </p>
+              )}
+              {successMessage && (
+                <p className="text-xs text-emerald-700 text-center" role="status" aria-live="polite">
+                  {successMessage}
                 </p>
               )}
 
@@ -222,11 +296,34 @@ function RegisterOTP() {
             <button
               type="button"
               onClick={handleResendCode}
-              disabled={sending || otpVerified || !userEmail || !sessionStorage.getItem('pendingRegistration')}
-              className="mt-3 text-xs font-semibold text-[#01A684] disabled:text-slate-400"
+              disabled={
+                sending ||
+                loading ||
+                otpVerified ||
+                cooldownChecking ||
+                cooldownSeconds > 0 ||
+                !userEmail ||
+                !hasPendingRegistration
+              }
+              className="mt-3 text-xs font-semibold text-[#01A684] disabled:text-slate-400 disabled:cursor-not-allowed"
             >
-              {sending ? 'Mengirim kode...' : otpSent ? 'Kirim ulang kode' : 'Kirim kode verifikasi'}
+              {sending
+                ? 'Mengirim kode...'
+                : cooldownChecking
+                ? 'Memeriksa...'
+                : cooldownSeconds > 0
+                ? `Kirim ulang kode (${cooldownSeconds} dtk)`
+                : otpSent
+                ? 'Kirim ulang kode'
+                : 'Kirim kode verifikasi'}
             </button>
+            {(cooldownChecking || cooldownSeconds > 0) && (
+              <p className="text-[11px] text-slate-500 text-center" role="status" aria-live="polite">
+                {cooldownChecking
+                  ? 'Memeriksa waktu tunggu kirim ulang...'
+                  : `Anda dapat meminta kode baru dalam ${cooldownSeconds} detik.`}
+              </p>
+            )}
 
             <div className="mt-8 w-full bg-[#f3f2ff] rounded-xl p-4 flex items-start gap-3 shadow-sm">
               <div className="p-1 rounded-full bg-[#88f3d1] text-[#01A684] shrink-0 mt-0.5">

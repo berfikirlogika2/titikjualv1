@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
+const RESEND_COOLDOWN_MS = 60_000;
+
 // Fungsi helper hash password aman SHA-256
 async function hashPassword(plainPassword) {
   const encoder = new TextEncoder();
@@ -86,6 +88,7 @@ function Register() {
 
       sessionStorage.setItem('pendingRegistration', JSON.stringify(payload));
       sessionStorage.setItem('registrationOtpSent', 'true');
+      sessionStorage.setItem('registrationOtpCooldownUntil', String(Date.now() + RESEND_COOLDOWN_MS));
       localStorage.setItem('regEmail', payload.email);
       alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
 
