@@ -66,7 +66,10 @@ function Register() {
         email: payload.email,
         password: formData.password,
         options: {
-          data: { owner_id: customOwnerId },
+          data: {
+            owner_id: customOwnerId,
+            username: payload.username,
+          },
         },
       });
       if (signUpError) throw signUpError;

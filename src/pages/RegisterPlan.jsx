@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
+import { canAccessOwnerDashboard } from '../subscriptionAccess';
+
+const TRIAL_DURATION_DAYS = 14;
 
 function RegisterPlan() {
   const navigate = useNavigate();
@@ -48,15 +51,47 @@ function RegisterPlan() {
     }
 
     setLoading(true);
-    localStorage.setItem('selectedPlan', selectedPlan);
-    localStorage.setItem('billingCycle', billingCycle);
-    localStorage.setItem('totalPrice', String(calculatedPrice));
 
     try {
+      const { data: currentProfile, error: currentProfileError } = await supabase
+        .from('profiles')
+        .select('subscription_plan, subscription_status, trial_ends_at')
+        .eq('id', authenticatedUser.id)
+        .maybeSingle();
+      if (currentProfileError) throw currentProfileError;
+      if (!currentProfile) throw new Error('Profil pendaftaran tidak ditemukan.');
+
+      const trialAlreadyUsed =
+        Boolean(currentProfile.trial_ends_at) ||
+        (currentProfile.subscription_plan && currentProfile.subscription_plan !== 'pending');
+      if (selectedPlan === 'free_trial' && trialAlreadyUsed) {
+        if (canAccessOwnerDashboard(currentProfile)) {
+          navigate('/owner-dashboard');
+        } else {
+          if (!['starter', 'growth', 'enterprise', 'pro'].includes(localStorage.getItem('selectedPlan'))) {
+            localStorage.setItem('selectedPlan', 'growth');
+          }
+          if (!['monthly', 'yearly'].includes(localStorage.getItem('billingCycle'))) {
+            localStorage.setItem('billingCycle', 'monthly');
+          }
+          navigate('/register-payment');
+        }
+        return;
+      }
+
+      localStorage.setItem('selectedPlan', selectedPlan);
+      localStorage.setItem('billingCycle', billingCycle);
+      localStorage.setItem('totalPrice', String(calculatedPrice));
+
+      const trialEndsAt =
+        selectedPlan === 'free_trial'
+          ? new Date(Date.now() + TRIAL_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString()
+          : null;
       const updatePayload = {
         subscription_plan: selectedPlan,
         billing_cycle: billingCycle,
-        subscription_status: selectedPlan === 'free_trial' ? 'inactive' : 'pending_payment',
+        subscription_status: selectedPlan === 'free_trial' ? 'active' : 'pending_payment',
+        trial_ends_at: trialEndsAt,
       };
 
       const { error: updateError } = await supabase
@@ -73,7 +108,7 @@ function RegisterPlan() {
     }
 
     if (selectedPlan === 'free_trial') {
-      navigate('/register-success');
+      navigate('/owner-dashboard');
     } else {
       navigate('/register-payment');
     }

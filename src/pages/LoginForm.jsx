@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
+import {
+  canAccessOwnerDashboard,
+  hasActivePaidSubscription,
+  isTrialExpired,
+} from '../subscriptionAccess';
 
 async function hashPassword(plainPassword) {
   const encoder = new TextEncoder();
@@ -43,7 +48,7 @@ function LoginForm() {
 
         const { data: profile, error: profileError } = await supabase
           .from('profiles')
-          .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan')
+          .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan, trial_ends_at')
           .eq('id', authData.user.id)
           .maybeSingle();
         if (profileError) {
@@ -137,7 +142,18 @@ function LoginForm() {
         );
       }
 
-      if (normalizedRole === 'owner' && data.subscription_status !== 'active') {
+      if (normalizedRole === 'owner' && !canAccessOwnerDashboard(data)) {
+        if (isTrialExpired(data) && !hasActivePaidSubscription(data)) {
+          if (!['starter', 'growth', 'enterprise', 'pro'].includes(localStorage.getItem('selectedPlan'))) {
+            localStorage.setItem('selectedPlan', 'growth');
+          }
+          if (!['monthly', 'yearly'].includes(localStorage.getItem('billingCycle'))) {
+            localStorage.setItem('billingCycle', 'monthly');
+          }
+          alert('Masa uji coba telah berakhir. Silakan lanjutkan pembayaran untuk mengakses dashboard.');
+          navigate('/register-payment');
+          return;
+        }
         if (data.subscription_plan === 'free_trial') {
           alert('Permintaan uji coba Anda menunggu konfirmasi aktivasi dari server.');
           navigate('/register-success');

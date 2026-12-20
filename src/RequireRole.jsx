@@ -1,9 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, Outlet } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { supabase } from './supabaseClient';
+import {
+  canAccessOwnerDashboard,
+  hasActivePaidSubscription,
+  isTrialExpired,
+} from './subscriptionAccess';
 
 export default function RequireRole({ role }) {
-  const [access, setAccess] = useState({ status: 'checking', message: '' });
+  const location = useLocation();
+  const [access, setAccess] = useState({ status: 'checking', message: '', key: '' });
+  const pathname = location.pathname;
+  const accessKey = `${role}:${pathname}`;
 
   useEffect(() => {
     let active = true;
@@ -21,7 +29,7 @@ export default function RequireRole({ role }) {
           } = await supabase.auth.getUser();
           if (userError) throw userError;
           if (!user || user.id !== sessionData.session.user.id) {
-            if (active) setAccess({ status: 'denied', message: '' });
+            if (active) setAccess({ status: 'denied', message: '', key: accessKey });
             return;
           }
           profileId = user.id;
@@ -30,20 +38,41 @@ export default function RequireRole({ role }) {
         }
 
         if (!profileId) {
-          if (active) setAccess({ status: 'denied', message: '' });
+          if (active) setAccess({ status: 'denied', message: '', key: accessKey });
           return;
         }
 
         const { data: profile, error: profileError } = await supabase
           .from('profiles')
-          .select('id, role, owner_id, email, full_name, username')
+          .select('id, role, owner_id, email, full_name, username, subscription_plan, subscription_status, trial_ends_at')
           .eq('id', profileId)
           .maybeSingle();
         if (profileError) throw profileError;
 
         const profileRole = String(profile?.role || '').trim().toLowerCase();
         if (!profile || profileRole !== role) {
-          if (active) setAccess({ status: 'denied', message: '' });
+          if (active) setAccess({ status: 'denied', message: '', key: accessKey });
+          return;
+        }
+
+        if (role === 'owner' && !canAccessOwnerDashboard(profile)) {
+          const expiredTrial =
+            isTrialExpired(profile) && !hasActivePaidSubscription(profile);
+          if (expiredTrial) {
+            if (!['starter', 'growth', 'enterprise', 'pro'].includes(localStorage.getItem('selectedPlan'))) {
+              localStorage.setItem('selectedPlan', 'growth');
+            }
+            if (!['monthly', 'yearly'].includes(localStorage.getItem('billingCycle'))) {
+              localStorage.setItem('billingCycle', 'monthly');
+            }
+          }
+
+          const destination = expiredTrial
+            ? '/register-payment'
+            : profile.subscription_plan === 'free_trial'
+              ? '/register-success'
+              : '/register-payment';
+          if (active) setAccess({ status: 'subscription-required', destination, key: accessKey });
           return;
         }
 
@@ -55,9 +84,9 @@ export default function RequireRole({ role }) {
           localStorage.setItem('nama_lengkap', profile.full_name || profile.username);
         }
 
-        if (active) setAccess({ status: 'allowed', message: '' });
+        if (active) setAccess({ status: 'allowed', message: '', key: accessKey });
       } catch (error) {
-        if (active) setAccess({ status: 'error', message: error.message });
+        if (active) setAccess({ status: 'error', message: error.message, key: accessKey });
       }
     };
 
@@ -65,13 +94,16 @@ export default function RequireRole({ role }) {
     return () => {
       active = false;
     };
-  }, [role]);
+  }, [accessKey, pathname, role]);
 
-  if (access.status === 'checking') {
+  if (access.status === 'checking' || access.key !== accessKey) {
     return <p role="status">Memeriksa sesi pengguna...</p>;
   }
   if (access.status === 'denied') {
     return <Navigate to="/login-form" replace />;
+  }
+  if (access.status === 'subscription-required') {
+    return <Navigate to={access.destination} replace />;
   }
   if (access.status === 'error') {
     return (
