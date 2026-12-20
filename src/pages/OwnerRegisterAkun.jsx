@@ -24,6 +24,7 @@ export default function OwnerRegisterAkun() {
   const navigate = useNavigate();
   const location = useLocation();
   const routeState = location.state || { jabatan: 'kasir' };
+  const accountRole = String(routeState.jabatan || 'kasir').trim().toLowerCase();
   const staffData = routeState.staffData || {};
 
   const [nama, setNama] = useState(staffData.full_name || '');
@@ -49,8 +50,21 @@ export default function OwnerRegisterAkun() {
   };
 
   const handleCreateAccount = async () => {
-    if (!nama || !email || !telepon || !username || !password) {
+    const cleanNama = nama.trim();
+    const cleanEmail = email.trim();
+    const cleanTelepon = telepon.trim();
+    const cleanUsername = username.trim();
+
+    if (!cleanNama || !cleanEmail || !cleanTelepon || !cleanUsername || !password) {
       alert('Mohon lengkapi semua data formulir!');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      alert('Mohon masukkan alamat email yang valid.');
+      return;
+    }
+    if (!['kasir', 'admin', 'owner'].includes(accountRole)) {
+      alert('Role akun tidak valid.');
       return;
     }
 
@@ -61,7 +75,7 @@ export default function OwnerRegisterAkun() {
       // Ubah password buatan user menjadi bentuk hash aman di database
       const securePassword = await hashPassword(password);
       let ownerSubscription = {};
-      if (routeState.jabatan === 'owner') {
+      if (accountRole === 'owner') {
         const currentOwnerUserId =
           localStorage.getItem('user_id') || localStorage.getItem('active_user_id');
         if (!currentOwnerUserId) {
@@ -93,11 +107,11 @@ export default function OwnerRegisterAkun() {
       const corePayload = {
         id: crypto.randomUUID(), // Menggunakan UUID valid sesuai tipe data kolom id di Supabase
         owner_id: currentOwnerId, // Format teks: owner_id konsisten milik toko aktif
-        full_name: nama,
-        username: username,
-        email: email,
-        phone: telepon,
-        role: routeState.jabatan, // 'kasir' atau 'admin'
+        full_name: cleanNama,
+        username: cleanUsername,
+        email: cleanEmail,
+        phone: cleanTelepon,
+        role: accountRole,
         password: securePassword, // Tersimpan ter-hash tidak terbaca di database
         ...ownerSubscription,
         subscription_plan: ownerSubscription.subscription_plan || 'free_trial',
@@ -111,11 +125,11 @@ export default function OwnerRegisterAkun() {
         target_omzet: commissionSettings.targetOmzet,
         komisi_persen: commissionSettings.komisiPersen,
         wajib_target: commissionSettings.wajibCapaiTarget,
-        posisi_kerja: staffData.posisi_kerja || routeState.jabatan.toUpperCase(),
+        posisi_kerja: staffData.posisi_kerja || accountRole.toUpperCase(),
         punya_akun_app: true,
         nik_ktp: staffData.nik_ktp || '',
-        no_wa: staffData.no_wa || telepon,
-        email_gmail: staffData.email_gmail || email,
+        no_wa: staffData.no_wa || cleanTelepon,
+        email_gmail: staffData.email_gmail || cleanEmail,
         alamat_rumah: staffData.alamat_rumah || '',
         kontak_darurat: staffData.kontak_darurat || '',
       };
@@ -152,13 +166,26 @@ export default function OwnerRegisterAkun() {
       }
 
       // Simpan password asli untuk ditampilkan sekali ke user agar bisa disalin
-      setCreatedCredentials({ username, password });
+      setCreatedCredentials({ username: cleanUsername, password });
     } catch (err) {
       console.error('Gagal membuat akun:', err.message);
       alert('Terjadi kesalahan saat mendaftarkan akun: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleFinish = async () => {
+    const credentialsText =
+      `Username: ${createdCredentials.username}\nPassword: ${createdCredentials.password}`;
+    try {
+      await navigator.clipboard.writeText(credentialsText);
+      alert('Kredensial disalin ke clipboard!');
+    } catch (error) {
+      console.warn('Gagal menyalin kredensial ke clipboard:', error);
+      alert('Gagal menyalin otomatis. Silakan salin kredensial yang tampil secara manual.');
+    }
+    navigate('/owner/staf', { replace: true });
   };
 
   return (
@@ -172,7 +199,7 @@ export default function OwnerRegisterAkun() {
             <ArrowLeft size={18} />
           </button>
           <h1 className="text-xs lg:text-sm font-bold uppercase tracking-wider text-[#181b2b] absolute left-1/2 -translate-x-1/2 truncate">
-            Buat Akun {routeState.jabatan.toUpperCase()}
+            Buat Akun {accountRole.toUpperCase()}
           </h1>
           <div className="w-9 h-9" />
         </div>
@@ -192,7 +219,7 @@ export default function OwnerRegisterAkun() {
 
           <div className="flex flex-col gap-3 text-xs">
             <div>
-              <label className="font-bold text-[#181b2b] mb-1 block">Nama Lengkap {routeState.jabatan.toUpperCase()}</label>
+              <label className="font-bold text-[#181b2b] mb-1 block">Nama Lengkap {accountRole.toUpperCase()}</label>
               <input 
                 type="text" 
                 value={nama}
@@ -280,11 +307,7 @@ export default function OwnerRegisterAkun() {
             </div>
 
             <button 
-              onClick={() => {
-                navigator.clipboard.writeText(`Username: ${createdCredentials.username}\nPassword: ${createdCredentials.password}`);
-                alert('Kredensial disalin ke clipboard!');
-                navigate('/owner/staf');
-              }}
+              onClick={handleFinish}
               className="w-full py-3 bg-[#01a684] text-white text-xs font-bold rounded-xl cursor-pointer border-0 flex items-center justify-center gap-2 shadow-sm"
             >
               <Copy size={16} /> Salin & Selesai

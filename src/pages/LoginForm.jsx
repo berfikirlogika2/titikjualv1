@@ -35,31 +35,48 @@ function LoginForm() {
       const cleanUsername = username.trim();
       let data;
       let authSessionEstablished = false;
+      let authSignInAttempted = false;
 
       if (cleanUsername.includes('@')) {
         const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
           email: cleanUsername,
           password,
         });
-        if (authError) throw authError;
-        if (!authData.user?.id) {
-          throw new Error('Autentikasi tidak mengembalikan identitas pengguna.');
-        }
+        authSignInAttempted = true;
 
-        const { data: profile, error: profileError } = await supabase
-          .from('profiles')
-          .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan, trial_ends_at')
-          .eq('id', authData.user.id)
-          .maybeSingle();
-        if (profileError) {
-          throw new Error('Login Auth berhasil, tetapi profil akun tidak dapat dibaca: ' + profileError.message);
-        }
-        if (!profile) {
-          throw new Error('Login Auth berhasil, tetapi profil aplikasi belum tersedia untuk akun ini.');
-        }
+        if (!authError && authData.user?.id) {
+          const { data: profile, error: profileError } = await supabase
+            .from('profiles')
+            .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan, trial_ends_at')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+          if (profileError) {
+            throw new Error('Login Auth berhasil, tetapi profil akun tidak dapat dibaca: ' + profileError.message);
+          }
+          if (!profile) {
+            throw new Error('Login Auth berhasil, tetapi profil aplikasi belum tersedia untuk akun ini.');
+          }
 
-        data = profile;
-        authSessionEstablished = true;
+          data = profile;
+          authSessionEstablished = true;
+        } else {
+          const hashedInputPassword = await hashPassword(password);
+          const { data: legacyProfile, error: profileError } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', cleanUsername)
+            .eq('password', hashedInputPassword)
+            .maybeSingle();
+
+          if (profileError) {
+            throw new Error('Gagal memeriksa akun lama: ' + profileError.message);
+          }
+          if (!legacyProfile) {
+            throw authError || new Error('Username atau kata sandi salah!');
+          }
+
+          data = legacyProfile;
+        }
       } else {
         const hashedInputPassword = await hashPassword(password);
         const { data: legacyProfile, error: profileError } = await supabase
@@ -85,12 +102,18 @@ function LoginForm() {
       }
 
       if (!authSessionEstablished && data.email) {
-        const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-          email: data.email,
-          password,
-        });
+        let authData;
+        let authError;
+        if (!authSignInAttempted) {
+          const result = await supabase.auth.signInWithPassword({
+            email: data.email,
+            password,
+          });
+          authData = result.data;
+          authError = result.error;
+        }
 
-        authSessionEstablished = !authError && authData.user?.id === data.id;
+        authSessionEstablished = !authError && authData?.user?.id === data.id;
         if (!authSessionEstablished) {
           const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
           if (sessionError) throw sessionError;
@@ -135,12 +158,6 @@ function LoginForm() {
       if (data.email) localStorage.setItem('user_email', data.email);
       if (data.phone) localStorage.setItem('user_phone', data.phone);
       if (data.owner_id) localStorage.setItem('owner_id', data.owner_id);
-
-      if (!authSessionEstablished) {
-        alert(
-          'Login berhasil dengan kompatibilitas akun lama. Sesi Supabase Auth tidak aktif; akses data tetap harus dibatasi oleh policy Supabase.'
-        );
-      }
 
       if (normalizedRole === 'owner' && !canAccessOwnerDashboard(data)) {
         if (isTrialExpired(data) && !hasActivePaidSubscription(data)) {
