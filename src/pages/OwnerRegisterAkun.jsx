@@ -13,16 +13,25 @@ async function hashPassword(plainPassword) {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+const generateCredentialsFromName = (name) => {
+  const cleanName = name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 8);
+  return cleanName
+    ? { username: `${cleanName}${Math.floor(10 + Math.random() * 90)}`, password: `${cleanName}123` }
+    : { username: '', password: '' };
+};
+
 export default function OwnerRegisterAkun() {
   const navigate = useNavigate();
   const location = useLocation();
   const routeState = location.state || { jabatan: 'kasir' };
+  const staffData = routeState.staffData || {};
 
-  const [nama, setNama] = useState('');
-  const [email, setEmail] = useState('');
-  const [telepon, setTelepon] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [nama, setNama] = useState(staffData.full_name || '');
+  const [email, setEmail] = useState(staffData.email || staffData.email_gmail || '');
+  const [telepon, setTelepon] = useState(staffData.phone || staffData.no_wa || '');
+  const [initialCredentials] = useState(() => generateCredentialsFromName(staffData.full_name || ''));
+  const [username, setUsername] = useState(initialCredentials.username);
+  const [password, setPassword] = useState(initialCredentials.password);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState(null);
 
@@ -34,15 +43,9 @@ export default function OwnerRegisterAkun() {
 
   const handleNameChange = (val) => {
     setNama(val);
-    const cleanName = val.toLowerCase().replace(/[^a-z]/g, '').slice(0, 8);
-    if (cleanName.length > 0) {
-      const randDigits = Math.floor(10 + Math.random() * 90);
-      setUsername(`${cleanName}${randDigits}`);
-      setPassword(`${cleanName}123`);
-    } else {
-      setUsername('');
-      setPassword('');
-    }
+    const credentials = generateCredentialsFromName(val);
+    setUsername(credentials.username);
+    setPassword(credentials.password);
   };
 
   const handleCreateAccount = async () => {
@@ -57,8 +60,37 @@ export default function OwnerRegisterAkun() {
       
       // Ubah password buatan user menjadi bentuk hash aman di database
       const securePassword = await hashPassword(password);
+      let ownerSubscription = {};
+      if (routeState.jabatan === 'owner') {
+        const currentOwnerUserId =
+          localStorage.getItem('user_id') || localStorage.getItem('active_user_id');
+        if (!currentOwnerUserId) {
+          throw new Error('Identitas akun owner saat ini tidak ditemukan.');
+        }
+        const { data: currentOwnerProfile, error: ownerProfileError } = await supabase
+          .from('profiles')
+          .select('subscription_plan, subscription_status, trial_ends_at, billing_cycle')
+          .eq('id', currentOwnerUserId)
+          .maybeSingle();
+        if (ownerProfileError) throw ownerProfileError;
+        if (!currentOwnerProfile) throw new Error('Profil owner saat ini tidak ditemukan.');
+        ownerSubscription = {
+          subscription_plan: currentOwnerProfile.subscription_plan,
+          subscription_status: currentOwnerProfile.subscription_status,
+          trial_ends_at: currentOwnerProfile.trial_ends_at,
+          billing_cycle: currentOwnerProfile.billing_cycle || 'monthly',
+        };
+      }
 
-      const payload = {
+      const commissionSettings = {
+        berhakKomisi: Boolean(staffData.berhakKomisi),
+        tipeKomisi: staffData.tipeKomisi || 'harian',
+        targetOmzet: Number(staffData.targetOmzet) || 200000,
+        komisiPersen: Number(staffData.komisiPersen) || 0,
+        wajibCapaiTarget: Boolean(staffData.wajibCapaiTarget),
+      };
+
+      const corePayload = {
         id: crypto.randomUUID(), // Menggunakan UUID valid sesuai tipe data kolom id di Supabase
         owner_id: currentOwnerId, // Format teks: owner_id konsisten milik toko aktif
         full_name: nama,
@@ -67,15 +99,57 @@ export default function OwnerRegisterAkun() {
         phone: telepon,
         role: routeState.jabatan, // 'kasir' atau 'admin'
         password: securePassword, // Tersimpan ter-hash tidak terbaca di database
-        subscription_plan: 'free_trial',
-        billing_cycle: 'monthly'
+        ...ownerSubscription,
+        subscription_plan: ownerSubscription.subscription_plan || 'free_trial',
+        billing_cycle: ownerSubscription.billing_cycle || 'monthly',
+        gaji_pokok: Number(staffData.gaji_pokok) || 0,
+      };
+      const payload = {
+        ...corePayload,
+        berhak_komisi: commissionSettings.berhakKomisi,
+        tipe_komisi: commissionSettings.tipeKomisi,
+        target_omzet: commissionSettings.targetOmzet,
+        komisi_persen: commissionSettings.komisiPersen,
+        wajib_target: commissionSettings.wajibCapaiTarget,
+        posisi_kerja: staffData.posisi_kerja || routeState.jabatan.toUpperCase(),
+        punya_akun_app: true,
+        nik_ktp: staffData.nik_ktp || '',
+        no_wa: staffData.no_wa || telepon,
+        email_gmail: staffData.email_gmail || email,
+        alamat_rumah: staffData.alamat_rumah || '',
+        kontak_darurat: staffData.kontak_darurat || '',
       };
 
-      const { error } = await supabase
-        .from('profiles')
-        .insert([payload]);
+      const { error } = await supabase.from('profiles').insert([payload]);
 
-      if (error) throw error;
+      if (error) {
+        console.warn('Profil akun dibuat tanpa kolom biodata staf tambahan:', error);
+        const { error: coreError } = await supabase.from('profiles').insert([corePayload]);
+        if (coreError) throw coreError;
+      }
+
+      if (routeState.staffData) {
+        try {
+          const overrides = JSON.parse(
+            localStorage.getItem('owner_staff_commission_overrides') || '{}'
+          );
+          const override = {
+            ...commissionSettings,
+            gajiPokok: Number(staffData.gaji_pokok) || 0,
+          };
+          overrides[corePayload.id] = {
+            ...(overrides[corePayload.id] || {}),
+            ...override,
+          };
+          overrides[nama.trim().toLowerCase()] = {
+            ...(overrides[nama.trim().toLowerCase()] || {}),
+            ...override,
+          };
+          localStorage.setItem('owner_staff_commission_overrides', JSON.stringify(overrides));
+        } catch (storageError) {
+          console.warn('Gagal menyimpan pengaturan komisi staf lokal:', storageError);
+        }
+      }
 
       // Simpan password asli untuk ditampilkan sekali ke user agar bisa disalin
       setCreatedCredentials({ username, password });

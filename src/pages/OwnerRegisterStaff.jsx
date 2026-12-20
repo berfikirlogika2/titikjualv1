@@ -23,7 +23,17 @@ export default function OwnerRegisterStaff() {
 
     // Jika Kasir atau Admin, arahkan ke halaman pembuatan akun khusus kredensial
     if (jabatan === 'kasir' || jabatan === 'admin') {
-      navigate('/owner/register-akun', { state: { jabatan, ownerId: currentOwnerId } });
+      navigate('/owner/register-akun', {
+        state: {
+          jabatan,
+          ownerId: currentOwnerId,
+          staffData: {
+            full_name: nama.trim(),
+            email: email.trim(),
+            phone: telepon.trim(),
+          },
+        },
+      });
       return;
     }
 

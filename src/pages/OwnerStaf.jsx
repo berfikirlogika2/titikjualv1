@@ -441,6 +441,30 @@ export default function OwnerStaf() {
         wajibCapaiTarget: Boolean(formWajibCapaiTarget),
       };
 
+      if (!editingStaff && formPunyaAkun) {
+        navigate('/owner/register-akun', {
+          state: {
+            jabatan: effectiveRole,
+            ownerId: currentOwnerId,
+            staffData: {
+              full_name: formName.trim(),
+              email: formGmail.trim(),
+              phone: formNoWa.trim(),
+              gaji_pokok: gajiVal,
+              ...commissionSettings,
+              posisi_kerja: formPosisi.trim(),
+              punya_akun_app: true,
+              nik_ktp: formNikKtp.trim(),
+              email_gmail: formGmail.trim(),
+              alamat_rumah: formAlamat.trim(),
+              kontak_darurat: formKontakDarurat.trim(),
+            },
+          },
+        });
+        setIsModalOpen(false);
+        return;
+      }
+
       const corePayload = {
         owner_id: currentOwnerId,
         full_name: formName.trim(),
@@ -1198,7 +1222,11 @@ export default function OwnerStaf() {
                   disabled={isSaving}
                   className="flex-1 py-3 rounded-xl bg-[#01A684] text-white font-bold border-0 cursor-pointer"
                 >
-                  {isSaving ? 'Menyimpan...' : 'Simpan Data'}
+                  {isSaving
+                    ? 'Memproses...'
+                    : !editingStaff && formPunyaAkun
+                      ? 'Lanjut ke Pembuatan Akun'
+                      : 'Simpan Data'}
                 </button>
               </div>
             </form>
