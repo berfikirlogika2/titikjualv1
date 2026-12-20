@@ -35,14 +35,17 @@ export default function OwnerBahan() {
 
   const [bahanList, setBahanList] = useState([]);
   const [loadingBahan, setLoadingBahan] = useState(true);
+  const [bahanError, setBahanError] = useState('');
+  const [kategoriError, setKategoriError] = useState('');
 
   const getOwnerId = useCallback(() => {
     const ownerId = localStorage.getItem('owner_id');
-    if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-    return ownerId;
+    if (!ownerId?.trim()) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return ownerId.trim();
   }, []);
 
   const fetchKategori = useCallback(async () => {
+    setKategoriError('');
     try {
       const currentOwnerId = getOwnerId();
       const { data, error } = await supabase
@@ -55,19 +58,22 @@ export default function OwnerBahan() {
         setDaftarKategori(data.map(item => item.nama_kategori));
       } else {
         const defaultCats = ['Minuman & Kopi', 'Dairy & Susu', 'Pemanis & Sirup', 'Bahan Makanan', 'Kemasan & Plastik'];
+        const { error: insertError } = await supabase
+          .from('ingredient_categories')
+          .insert(defaultCats.map((nama_kategori) => ({ owner_id: currentOwnerId, nama_kategori })));
+        if (insertError) throw insertError;
         setDaftarKategori(defaultCats);
-        for (let cat of defaultCats) {
-          await supabase.from('ingredient_categories').insert([{ owner_id: currentOwnerId, nama_kategori: cat }]);
-        }
       }
     } catch (err) {
-      console.error('Gagal memuat kategori:', err.message);
-      setDaftarKategori(['Minuman & Kopi', 'Dairy & Susu', 'Pemanis & Sirup', 'Bahan Makanan']);
+      const message = err?.message || String(err);
+      console.error('Gagal memuat kategori:', message);
+      setKategoriError(message);
     }
   }, [getOwnerId]);
 
   const fetchBahan = useCallback(async () => {
     setLoadingBahan(true);
+    setBahanError('');
     try {
       const currentOwnerId = getOwnerId();
       const { data, error } = await supabase
@@ -77,20 +83,20 @@ export default function OwnerBahan() {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      if (data) {
-        const formatted = data.map(item => ({
-          id: item.id,
-          nama: item.nama,
-          kategori: item.kategori,
-          stok: Number(item.stok),
-          satuan: item.satuan,
-          hargaBeli: Number(item.harga_beli),
-          limitMin: item.limit_min !== null ? Number(item.limit_min) : 5
-        }));
-        setBahanList(formatted);
-      }
+      const formatted = data.map(item => ({
+        id: item.id,
+        nama: item.nama,
+        kategori: item.kategori,
+        stok: Number(item.stok),
+        satuan: item.satuan,
+        hargaBeli: Number(item.harga_beli),
+        limitMin: item.limit_min !== null ? Number(item.limit_min) : 5
+      }));
+      setBahanList(formatted);
     } catch (err) {
-      console.error('Gagal memuat bahan:', err.message);
+      const message = err?.message || String(err);
+      console.error('Gagal memuat bahan:', message);
+      setBahanError(message);
     } finally {
       setLoadingBahan(false);
     }
@@ -161,11 +167,13 @@ export default function OwnerBahan() {
       if (error) throw error;
 
       setDaftarKategori([...daftarKategori, formKategoriBaru.trim()]);
+      setKategoriError('');
       setFormKategoriBaru('');
       alert('Kategori baru berhasil ditambahkan!');
     } catch (err) {
-      console.error('Gagal menambah kategori:', err.message);
-      alert('Gagal menambah kategori ke database.');
+      const message = err?.message || String(err);
+      console.error('Gagal menambah kategori:', message);
+      alert('Gagal menambah kategori ke database: ' + message);
     }
   };
 
@@ -183,11 +191,13 @@ export default function OwnerBahan() {
         if (error) throw error;
 
         setDaftarKategori(daftarKategori.filter(k => k !== kat));
+        setKategoriError('');
         if (selectedKategoriFilter === kat) setSelectedKategoriFilter('Semua');
         alert('Kategori berhasil dihapus!');
       } catch (err) {
-        console.error('Gagal menghapus kategori:', err.message);
-        alert('Gagal menghapus kategori.');
+        const message = err?.message || String(err);
+        console.error('Gagal menghapus kategori:', message);
+        alert('Gagal menghapus kategori: ' + message);
       }
     }
   };
@@ -233,7 +243,8 @@ export default function OwnerBahan() {
         const { error } = await supabase
           .from('ingredients')
           .update(payload)
-          .eq('id', editingId);
+          .eq('id', editingId)
+          .eq('owner_id', currentOwnerId);
 
         if (error) throw error;
         alert('Bahan baku dan stok berhasil diperbarui!');
@@ -247,10 +258,11 @@ export default function OwnerBahan() {
       }
 
       setIsModalOpen(false);
-      fetchBahan();
+      await fetchBahan();
     } catch (err) {
-      console.error('Gagal menyimpan bahan:', err.message);
-      alert('Gagal menyimpan ke database: ' + err.message);
+      const message = err?.message || String(err);
+      console.error('Gagal menyimpan bahan:', message);
+      alert('Gagal menyimpan ke database: ' + message);
     } finally {
       setIsSubmitting(false);
     }
@@ -259,17 +271,20 @@ export default function OwnerBahan() {
   const handleDeleteBahan = async (id) => {
     if (window.confirm('Hapus item bahan baku ini dari database?')) {
       try {
+        const currentOwnerId = getOwnerId();
         const { error } = await supabase
           .from('ingredients')
           .delete()
-          .eq('id', id);
+          .eq('id', id)
+          .eq('owner_id', currentOwnerId);
 
         if (error) throw error;
 
         setBahanList(bahanList.filter(b => b.id !== id));
       } catch (err) {
-        console.error('Gagal menghapus bahan:', err.message);
-        alert('Gagal menghapus bahan.');
+        const message = err?.message || String(err);
+        console.error('Gagal menghapus bahan:', message);
+        alert('Gagal menghapus bahan: ' + message);
       }
     }
   };
@@ -307,6 +322,8 @@ export default function OwnerBahan() {
 
       {/* MAIN CONTAINER RESPONSIF (MELUAS PENUH DI TABLET & DESKTOP) */}
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col gap-3 lg:gap-6">
+        {kategoriError && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">Gagal memuat kategori bahan: {kategoriError}</p>}
+        {bahanError && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">Gagal memuat bahan baku: {bahanError}</p>}
 
         {/* HERO BANNER BERSIH TANPA WATERMARK */}
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#181b2b] text-white rounded-2xl lg:rounded-3xl p-4 lg:p-8 shadow-md relative overflow-hidden flex flex-col gap-2">
@@ -388,6 +405,8 @@ export default function OwnerBahan() {
 
           {loadingBahan ? (
             <p className="text-xs text-center text-[#86899B] py-8">Memuat data bahan baku...</p>
+          ) : bahanError ? (
+            <p className="text-xs text-center text-red-700 py-8" role="alert">Gagal memuat data bahan baku: {bahanError}</p>
           ) : filteredBahan.length === 0 ? (
             <div className="text-center text-xs text-[#86899B] py-8">Belum ada data bahan baku terdaftar.</div>
           ) : (
