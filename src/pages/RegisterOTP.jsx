@@ -188,7 +188,9 @@ function RegisterOTP() {
         subscription_plan: registration.subscription_plan,
         subscription_status: registration.subscription_status,
       };
-      const { error: profileError } = await supabase.from('profiles').insert([profilePayload]);
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .upsert(profilePayload, { onConflict: 'id' });
       if (profileError) {
         console.error('Gagal menyimpan profil pendaftaran:', {
           message: profileError.message,
@@ -196,13 +198,7 @@ function RegisterOTP() {
           hint: profileError.hint,
           code: profileError.code,
         });
-        const { data: existingProfile, error: lookupError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('id', profileUserId)
-          .maybeSingle();
-        if (lookupError) throw lookupError;
-        if (!existingProfile) throw profileError;
+        throw profileError;
       }
 
       localStorage.setItem('owner_id', registration.owner_id);
