@@ -1,5 +1,9 @@
 # React + Vite
 
+## Supabase migrations
+
+Run the SQL migrations in `supabase/migrations` against the project database. They add the `image_url` column and the owner-scoped product category table, and send a PostgREST schema-cache reload notification. If the API still reports missing schema objects after applying them, reload the schema cache from the Supabase project dashboard or run `NOTIFY pgrst, 'reload schema';` in the SQL editor.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

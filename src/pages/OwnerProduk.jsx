@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Bot,
   Image as ImageIcon,
   Upload,
+  LoaderCircle,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -38,6 +39,71 @@ const getProductInitials = (name) => {
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
   return name.substring(0, 2).toUpperCase();
 };
+
+const DEFAULT_PRODUCT_CATEGORIES = ['Minuman', 'Makanan', 'Snack', 'Paket', 'Lainnya'];
+const MAX_PRODUCT_IMAGE_SIZE = 5 * 1024 * 1024;
+const PRODUCT_IMAGE_REFERENCES = [
+  {
+    name: 'Kopi',
+    tags: 'kopi minuman coffee latte',
+    url: 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Latte',
+    tags: 'kopi minuman latte coffee',
+    url: 'https://images.unsplash.com/photo-1511920170033-f8396924c348?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Teh',
+    tags: 'teh tea minuman',
+    url: 'https://images.unsplash.com/photo-1544787219-7f47ccb76574?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Jus Buah',
+    tags: 'jus juice buah minuman',
+    url: 'https://images.unsplash.com/photo-1600271886742-f049cd451bba?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Burger',
+    tags: 'burger roti daging makanan',
+    url: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Pizza',
+    tags: 'pizza makanan roti',
+    url: 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Salad',
+    tags: 'salad sayur makanan sehat',
+    url: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Donat',
+    tags: 'donat donut roti snack',
+    url: 'https://images.unsplash.com/photo-1551024506-0bccd828d307?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Kue',
+    tags: 'kue cake dessert manis',
+    url: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Es Krim',
+    tags: 'es krim ice cream dessert',
+    url: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Makanan',
+    tags: 'makanan nasi hidangan',
+    url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+  {
+    name: 'Ayam Panggang',
+    tags: 'ayam daging panggang makanan',
+    url: 'https://images.unsplash.com/photo-1532550907401-a500c9a57435?auto=format&fit=crop&w=320&h=320&q=60',
+  },
+];
 
 const getCompatibleUnits = (warehouseUnit) => {
   const u = (warehouseUnit || '').toLowerCase();
@@ -95,13 +161,20 @@ export default function OwnerProduk() {
   const [products, setProducts] = useState([]);
   const [masterBahan, setMasterBahan] = useState([]);
   const [totalGajiStafBulanan, setTotalGajiStafBulanan] = useState(0);
+  const [namaUsaha, setNamaUsaha] = useState('');
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedKategori, setSelectedKategori] = useState('Semua');
-  const daftarKategori = ['Minuman', 'Makanan', 'Snack', 'Paket', 'Lainnya'];
+  const [daftarKategori, setDaftarKategori] = useState(DEFAULT_PRODUCT_CATEGORIES);
+  const [kategoriError, setKategoriError] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isKategoriModalOpen, setIsKategoriModalOpen] = useState(false);
+  const [isImagePickerOpen, setIsImagePickerOpen] = useState(false);
+  const [searchReferenceImages, setSearchReferenceImages] = useState('');
+  const [formKategoriBaru, setFormKategoriBaru] = useState('');
+  const [isSavingKategori, setIsSavingKategori] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -110,6 +183,7 @@ export default function OwnerProduk() {
   const [formSku, setFormSku] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('');
   const [isCompressingImage, setIsCompressingImage] = useState(false);
+  const galleryInputRef = useRef(null);
 
   const [tipeStok, setTipeStok] = useState('bahan');
   const [formStokManual, setFormStokManual] = useState('');
@@ -159,7 +233,12 @@ export default function OwnerProduk() {
     try {
       const currentOwnerId = await getActiveOwnerId();
 
-      const [{ data: prodData }, { data: bahanData }, { data: stafData }] = await Promise.all([
+      const [
+        { data: prodData },
+        { data: bahanData },
+        { data: stafData },
+        { data: settingsData, error: settingsError },
+      ] = await Promise.all([
         supabase
           .from('products')
           .select('*')
@@ -174,10 +253,50 @@ export default function OwnerProduk() {
           .from('profiles')
           .select('gaji_pokok, role')
           .eq('owner_id', currentOwnerId),
+        supabase
+          .from('store_settings')
+          .select('nama_toko')
+          .eq('owner_id', currentOwnerId)
+          .maybeSingle(),
       ]);
+      if (settingsError) throw settingsError;
 
       setProducts(prodData || []);
       setMasterBahan(bahanData || []);
+      let cachedBusinessName = '';
+      try {
+        cachedBusinessName = JSON.parse(localStorage.getItem('pos_store_settings') || '{}').nama_toko || '';
+      } catch (error) {
+        console.warn('Gagal membaca nama usaha tersimpan:', error);
+      }
+      setNamaUsaha(settingsData?.nama_toko || cachedBusinessName || 'Usaha Anda');
+
+      setKategoriError('');
+      try {
+        const { data: kategoriData, error: kategoriFetchError } = await supabase
+          .from('product_categories')
+          .select('nama_kategori')
+          .eq('owner_id', currentOwnerId)
+          .order('nama_kategori', { ascending: true });
+        if (kategoriFetchError) throw kategoriFetchError;
+
+        if (kategoriData?.length) {
+          setDaftarKategori(kategoriData.map((item) => item.nama_kategori));
+        } else {
+          const { error: seedError } = await supabase.from('product_categories').insert(
+            DEFAULT_PRODUCT_CATEGORIES.map((nama_kategori) => ({
+              owner_id: currentOwnerId,
+              nama_kategori,
+            }))
+          );
+          if (seedError) throw seedError;
+          setDaftarKategori(DEFAULT_PRODUCT_CATEGORIES);
+        }
+      } catch (error) {
+        const message = error?.message || String(error);
+        setKategoriError(message);
+        console.error('Gagal memuat kategori produk:', message);
+      }
 
       const sumGaji = (stafData || []).reduce((acc, s) => {
         if (s.role !== 'owner') {
@@ -187,6 +306,7 @@ export default function OwnerProduk() {
       }, 0);
       setTotalGajiStafBulanan(sumGaji);
     } catch (err) {
+      setKategoriError(err?.message || String(err));
       console.error('Gagal memuat data produk & bahan:', err.message);
     } finally {
       setLoading(false);
@@ -220,38 +340,52 @@ export default function OwnerProduk() {
   const totalModalBahanUtama = resepList.reduce((sum, row) => sum + calculateRecipeItemCost(row), 0);
 
   const porsiBulananNum = Math.max(1, Number(estimasiPorsiBulanan) || 1);
-  const bebanTetapBulanan = Number(totalGajiStafBulanan || 0) + parseRupiah(overheadBulanan);
-  const bebanTetapPerPorsi = bebanTetapBulanan / porsiBulananNum;
+  const bebanMaintenancePerPorsi = parseRupiah(overheadBulanan) / porsiBulananNum;
+  const gajiStafPerPorsi = Number(totalGajiStafBulanan || 0) / porsiBulananNum;
+  const bebanTetapPerPorsi = bebanMaintenancePerPorsi + gajiStafPerPorsi;
   const biayaKemasanNum = parseRupiah(kemasanPerPorsi);
   const totalOverheadPerPorsi = Math.round(bebanTetapPerPorsi + biayaKemasanNum);
 
   const totalHppRekomendasi = Math.round(
     (tipeStok === 'bahan' ? totalModalBahanUtama : parseRupiah(formHpp)) + totalOverheadPerPorsi
   );
+  const hppForMargin =
+    parseRupiah(formHpp) > 0
+      ? parseRupiah(formHpp)
+      : tipeStok === 'bahan'
+        ? Math.round(totalModalBahanUtama)
+        : 0;
+  const hargaJualForMargin = parseRupiah(formHargaJual);
+  const marginPercentage =
+    hargaJualForMargin > 0
+      ? ((hargaJualForMargin - hppForMargin) / hargaJualForMargin) * 100
+      : 0;
 
   const roundTo500 = (num) => Math.ceil(num / 500) * 500;
+  const priceForMargin = (margin) =>
+    totalHppRekomendasi > 0 ? roundTo500(totalHppRekomendasi / (1 - margin)) : 0;
   const aiPriceTiers = [
     {
       id: 'kompetitif',
       label: 'Harga Kompetitif',
       marginLabel: 'Margin ~35%',
       desc: 'Cocok untuk menarik pelanggan baru & bersaing harga sekitar.',
-      price: roundTo500(totalHppRekomendasi * 1.35),
+      price: priceForMargin(0.35),
     },
     {
       id: 'standar',
-      label: 'Standar Cafe / Outlet',
+      label: 'Harga Seimbang',
       marginLabel: 'Margin ~55%',
       desc: 'Keseimbangan ideal antara profit bersih dan daya beli pasar.',
-      price: roundTo500(totalHppRekomendasi * 1.55),
+      price: priceForMargin(0.55),
       recommended: true,
     },
     {
       id: 'premium',
-      label: 'Premium / Delivery App',
+      label: 'Harga Premium',
       marginLabel: 'Margin ~80%',
-      desc: 'Aman untuk potongan komisi GoFood/GrabFood/ShopeeFood.',
-      price: roundTo500(totalHppRekomendasi * 1.8),
+      desc: 'Memberi ruang lebih besar untuk biaya layanan dan promosi.',
+      price: priceForMargin(0.8),
     },
   ];
 
@@ -260,23 +394,24 @@ export default function OwnerProduk() {
     setTimeout(() => {
       const namaLower = (formNama || 'Produk').toLowerCase();
       let pasarRange = 'Rp 15.000 – Rp 22.000';
-      let saranStrategi = 'Pastikan margin bersih minimal 45% setelah menutup biaya cup & listrik.';
+      let saranStrategi = 'Pertimbangkan daya beli pelanggan dan pastikan biaya operasional tercakup.';
 
       if (namaLower.includes('kopi') || namaLower.includes('latte') || namaLower.includes('aren')) {
         pasarRange = 'Rp 16.000 – Rp 25.000';
         saranStrategi =
-          'Menu kopi susu lokal rata-rata dijual di Rp 18.000 – Rp 22.000. Gunakan paket bundling snack untuk menaikkan nilai transaksi.';
+          'Bandingkan dengan harga minuman sejenis di area usaha Anda dan pertimbangkan paket bundling untuk menaikkan nilai transaksi.';
       } else if (namaLower.includes('teh') || namaLower.includes('tea') || namaLower.includes('es')) {
         pasarRange = 'Rp 8.000 – Rp 15.000';
         saranStrategi =
-          'Minuman berbasis teh memiliki modal bahan rendah; jaga biaya kemasan cup agar profit tetap tebal.';
+          'Pastikan biaya kemasan dan operasional tetap diperhitungkan agar margin produk terjaga.';
       } else if (namaLower.includes('nasi') || namaLower.includes('ayam') || namaLower.includes('mie')) {
         pasarRange = 'Rp 18.000 – Rp 32.000';
         saranStrategi =
-          'Makanan berat sensitif terhadap fluktuasi harga bahan pokok; sisihkan buffer 10% di HPP.';
+          'Perhatikan perubahan harga bahan baku dan tinjau ulang HPP secara berkala.';
       }
 
       setAiMarketInsight({
+        context: `Rekomendasi untuk ${formNama.trim() || 'produk baru'} di ${namaUsaha}.`,
         pasarRange,
         saranStrategi,
         updatedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
@@ -288,26 +423,93 @@ export default function OwnerProduk() {
   const handlePickProductImage = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
     if (!file.type.startsWith('image/')) {
       alert('Pilih file gambar yang valid (JPG, PNG, WEBP, dll).');
+      return;
+    }
+    if (file.size > MAX_PRODUCT_IMAGE_SIZE) {
+      alert('Ukuran gambar maksimal 5 MB.');
       return;
     }
     setIsCompressingImage(true);
     try {
       const compressed = await compressImageFromDevice(file, 800, 0.72);
       setFormImageUrl(compressed);
+      setIsImagePickerOpen(false);
     } catch (err) {
       alert('Gagal memproses gambar: ' + err.message);
     } finally {
       setIsCompressingImage(false);
-      e.target.value = '';
+    }
+  };
+
+  const handleAddKategori = async (e) => {
+    e.preventDefault();
+    const namaKategori = formKategoriBaru.trim();
+    if (!namaKategori) return;
+    if (daftarKategori.some((kategori) => kategori.toLowerCase() === namaKategori.toLowerCase())) {
+      alert('Kategori tersebut sudah tersedia.');
+      return;
+    }
+
+    setIsSavingKategori(true);
+    try {
+      const currentOwnerId = await getActiveOwnerId();
+      const { error } = await supabase.from('product_categories').insert([
+        { owner_id: currentOwnerId, nama_kategori: namaKategori },
+      ]);
+      if (error) throw error;
+
+      setDaftarKategori((categories) => [...categories, namaKategori]);
+      setFormKategori(namaKategori);
+      setFormKategoriBaru('');
+      setKategoriError('');
+    } catch (error) {
+      const message = error?.message || String(error);
+      setKategoriError(message);
+      console.error('Gagal menambahkan kategori produk:', message);
+      alert('Gagal menambahkan kategori produk: ' + message);
+    } finally {
+      setIsSavingKategori(false);
+    }
+  };
+
+  const handleDeleteKategori = async (namaKategori) => {
+    if (daftarKategori.length <= 1) {
+      alert('Minimal harus ada 1 kategori produk.');
+      return;
+    }
+    if (!window.confirm(`Hapus kategori "${namaKategori}"? Produk yang sudah memakai kategori ini tidak ikut dihapus.`)) {
+      return;
+    }
+
+    try {
+      const currentOwnerId = await getActiveOwnerId();
+      const { error } = await supabase
+        .from('product_categories')
+        .delete()
+        .eq('owner_id', currentOwnerId)
+        .eq('nama_kategori', namaKategori);
+      if (error) throw error;
+
+      const categories = daftarKategori.filter((kategori) => kategori !== namaKategori);
+      setDaftarKategori(categories);
+      if (selectedKategori === namaKategori) setSelectedKategori('Semua');
+      if (formKategori === namaKategori) setFormKategori(categories[0]);
+      setKategoriError('');
+    } catch (error) {
+      const message = error?.message || String(error);
+      setKategoriError(message);
+      console.error('Gagal menghapus kategori produk:', message);
+      alert('Gagal menghapus kategori produk: ' + message);
     }
   };
 
   const handleOpenAddModal = () => {
     setEditingId(null);
     setFormNama('');
-    setFormKategori('Minuman');
+    setFormKategori(daftarKategori[0] || 'Lainnya');
     setFormSku(createSku());
     setFormImageUrl('');
     setTipeStok(masterBahan.length > 0 ? 'bahan' : 'manual');
@@ -326,7 +528,10 @@ export default function OwnerProduk() {
   const handleOpenEditModal = (item) => {
     setEditingId(item.id);
     setFormNama(item.nama || item.name || '');
-    setFormKategori(item.kategori || item.category || 'Minuman');
+    const itemCategory = item.kategori || item.category || '';
+    setFormKategori(
+      daftarKategori.includes(itemCategory) ? itemCategory : daftarKategori[0] || 'Lainnya'
+    );
     setFormSku(item.sku || createSku());
     setFormImageUrl(item.image_url || '');
     setTipeStok(item.tipe_stok || 'manual');
@@ -457,7 +662,7 @@ export default function OwnerProduk() {
       const payload = {
         owner_id: currentOwnerId,
         nama: formNama.trim(),
-        kategori: formKategori,
+        kategori: formKategori || daftarKategori[0] || 'Lainnya',
         sku: formSku || createSku(),
         tipe_stok: tipeStok,
         stok_manual: tipeStok === 'manual' ? Number(formStokManual) || 0 : 0,
@@ -512,6 +717,9 @@ export default function OwnerProduk() {
       selectedKategori === 'Semua' || kat.toLowerCase() === selectedKategori.toLowerCase();
     return matchSearch && matchKat;
   });
+  const filteredReferenceImages = PRODUCT_IMAGE_REFERENCES.filter((image) =>
+    `${image.name} ${image.tags}`.toLowerCase().includes(searchReferenceImages.trim().toLowerCase())
+  );
 
   return (
     <div className="bg-[#F1F2F6] min-h-screen text-[#181b2b] pb-36 lg:pb-12 font-sans antialiased relative">
@@ -589,13 +797,20 @@ export default function OwnerProduk() {
         </div>
 
         <section className="bg-white/80 backdrop-blur-md rounded-2xl lg:rounded-3xl border border-white p-3 lg:p-6 shadow-xs">
+          {kategoriError && (
+            <p className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[10px] text-rose-700" role="alert">
+              Gagal memuat kategori produk: {kategoriError}
+            </p>
+          )}
           <div className="pb-3 mb-3 border-b border-[#E9EBED] flex justify-between items-center">
-            <h2 className="font-bold text-xs uppercase text-[#181b2b] tracking-wider">Daftar Menu Outlet</h2>
+            <h2 className="font-bold text-xs uppercase text-[#181b2b] tracking-wider">Daftar Produk</h2>
             <span className="text-xs text-[#01a684] font-bold">{filteredProducts.length} Menu</span>
           </div>
 
           {loading ? (
-            <p className="text-xs text-center text-[#86899B] py-10">Memuat katalog produk...</p>
+            <div className="flex justify-center py-10 text-[#01a684]" role="status" aria-label="Memuat produk">
+              <LoaderCircle size={18} className="animate-spin" />
+            </div>
           ) : filteredProducts.length === 0 ? (
             <p className="text-xs text-center text-[#86899B] py-10">Belum ada produk terdaftar.</p>
           ) : (
@@ -680,7 +895,7 @@ export default function OwnerProduk() {
       </main>
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 lg:p-5">
+        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 lg:p-5">
           <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl flex flex-col max-h-[88vh] border border-[#E9EBED] overflow-hidden text-xs">
             <div className="p-4 border-b border-[#E9EBED] flex justify-between items-center bg-white shrink-0">
               <div className="flex items-center gap-2.5">
@@ -726,7 +941,19 @@ export default function OwnerProduk() {
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Kategori</label>
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <label className="block text-[10px] font-bold uppercase text-[#86899B]">Kategori</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormKategoriBaru('');
+                        setIsKategoriModalOpen(true);
+                      }}
+                      className="flex items-center gap-1 border-0 bg-transparent text-[9px] font-bold text-[#01a684] cursor-pointer"
+                    >
+                      <Plus size={11} /> Kelola
+                    </button>
+                  </div>
                   <select
                     value={formKategori}
                     onChange={(e) => setFormKategori(e.target.value)}
@@ -751,7 +978,15 @@ export default function OwnerProduk() {
               </div>
 
               <div className="bg-[#F8F9FB] rounded-2xl p-3 border border-[#E9EBED] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchReferenceImages('');
+                    setIsImagePickerOpen(true);
+                  }}
+                  className="flex items-center gap-2.5 min-w-0 text-left border-0 bg-transparent cursor-pointer"
+                  aria-label="Pilih atau ubah gambar produk"
+                >
                   <div className="w-12 h-12 rounded-xl bg-white border border-[#E9EBED] flex items-center justify-center overflow-hidden shrink-0">
                     {formImageUrl ? (
                       <img src={formImageUrl} alt="Foto Produk" className="w-full h-full object-cover" />
@@ -761,28 +996,29 @@ export default function OwnerProduk() {
                   </div>
                   <div className="min-w-0">
                     <span className="text-[10px] font-bold uppercase text-[#181b2b] block">
-                      Gambar Produk (Dari Device)
+                      Gambar Produk
                     </span>
                     <span className="text-[10px] text-[#86899B] block truncate">
                       {isCompressingImage
                         ? 'Mengompresi gambar...'
                         : formImageUrl
-                        ? 'Gambar terpasang'
-                        : 'Pilih foto dari galeri / kamera perangkat'}
+                          ? 'Klik untuk memilih gambar lain'
+                          : 'Klik untuk memilih referensi atau galeri'}
                     </span>
                   </div>
-                </div>
+                </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <label className="px-2.5 py-1.5 rounded-xl bg-[#01a684] text-white font-bold text-[10px] cursor-pointer hover:opacity-90 flex items-center gap-1">
-                    <Upload size={11} /> Pilih Foto
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePickProductImage}
-                      className="hidden"
-                    />
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchReferenceImages('');
+                      setIsImagePickerOpen(true);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#01a684] text-white font-bold text-[10px] cursor-pointer hover:opacity-90 flex items-center gap-1 border-0"
+                  >
+                    <ImageIcon size={11} /> Pilih
+                  </button>
                   {formImageUrl && (
                     <button
                       type="button"
@@ -953,7 +1189,7 @@ export default function OwnerProduk() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">
                     HPP / Modal (Rp)
@@ -964,6 +1200,18 @@ export default function OwnerProduk() {
                     onChange={(e) => setFormHpp(formatRupiah(parseRupiah(e.target.value)))}
                     placeholder={tipeStok === 'bahan' ? formatRupiah(totalModalBahanUtama) : '0'}
                     className="w-full bg-[#F1F2F6] rounded-xl p-2.5 font-bold text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">
+                    Margin
+                  </label>
+                  <input
+                    type="text"
+                    value={`${marginPercentage.toFixed(1)}%`}
+                    readOnly
+                    aria-label="Persentase margin produk"
+                    className="w-full bg-emerald-50 rounded-xl p-2.5 font-bold text-xs text-[#01a684] outline-none"
                   />
                 </div>
                 <div>
@@ -1006,7 +1254,7 @@ export default function OwnerProduk() {
                     />
                   </div>
                   <div>
-                    <span className="text-[#86899B] block font-bold">Overhead/Bln</span>
+                    <span className="text-[#86899B] block font-bold">Maintenance/Bln</span>
                     <input
                       type="text"
                       value={overheadBulanan}
@@ -1025,6 +1273,11 @@ export default function OwnerProduk() {
                   </div>
                 </div>
 
+                <p className="text-[9px] text-slate-600">
+                  Beban maintenance per porsi: Rp {formatRupiah(Math.round(bebanMaintenancePerPorsi))}.
+                  Total overhead per porsi termasuk gaji staf dan kemasan: Rp {formatRupiah(totalOverheadPerPorsi)}.
+                </p>
+
                 <div className="grid grid-cols-3 gap-1.5">
                   {aiPriceTiers.map((tier) => (
                     <button
@@ -1041,12 +1294,14 @@ export default function OwnerProduk() {
                       <strong className="text-xs font-black text-[#01a684] block">
                         Rp {formatRupiah(tier.price)}
                       </strong>
+                      <span className="text-[9px] text-slate-500">{tier.marginLabel}</span>
                     </button>
                   ))}
                 </div>
 
                 {aiMarketInsight && (
                   <div className="bg-white rounded-xl p-2.5 border border-emerald-200 text-[10px] text-slate-700 space-y-1">
+                    <div className="font-bold text-[#01a684]">{aiMarketInsight.context}</div>
                     <div className="font-bold text-[#181b2b]">
                       Kisaran Pasar: {aiMarketInsight.pasarRange}
                     </div>
@@ -1072,6 +1327,159 @@ export default function OwnerProduk() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {isKategoriModalOpen && (
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-3 text-xs border border-[#E9EBED] max-h-[85dvh]">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm uppercase tracking-wider text-[#181b2b]">Kategori Produk</h3>
+                <p className="mt-1 text-[10px] text-[#86899B]">Tambah atau hapus kategori untuk toko ini.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsKategoriModalOpen(false)}
+                className="p-1 text-[#86899B] bg-transparent border-0 cursor-pointer"
+                aria-label="Tutup kategori"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddKategori} className="flex gap-2">
+              <input
+                type="text"
+                value={formKategoriBaru}
+                onChange={(e) => setFormKategoriBaru(e.target.value)}
+                placeholder="Nama kategori baru"
+                maxLength={40}
+                className="flex-1 min-w-0 bg-[#F1F2F6] rounded-xl p-2.5 font-medium outline-none text-xs"
+                aria-label="Nama kategori produk baru"
+              />
+              <button
+                type="submit"
+                disabled={isSavingKategori || !formKategoriBaru.trim()}
+                className="bg-[#01a684] text-white px-3 rounded-xl font-bold cursor-pointer shadow-sm border-0 disabled:opacity-50"
+              >
+                {isSavingKategori ? 'Menyimpan...' : 'Tambah'}
+              </button>
+            </form>
+
+            {kategoriError && (
+              <p className="rounded-lg bg-rose-50 p-2 text-[10px] text-rose-700" role="alert">
+                {kategoriError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-1.5 overflow-y-auto">
+              {daftarKategori.map((kategori) => (
+                <div
+                  key={kategori}
+                  className="bg-slate-50 p-2.5 rounded-xl flex justify-between items-center gap-2 text-xs border border-[#E9EBED]"
+                >
+                  <span className="font-medium text-[#181b2b] truncate">{kategori}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteKategori(kategori)}
+                    className="text-rose-500 cursor-pointer p-1 border-0 bg-transparent shrink-0"
+                    title={`Hapus kategori ${kategori}`}
+                    aria-label={`Hapus kategori ${kategori}`}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsKategoriModalOpen(false)}
+              className="w-full py-2.5 bg-[#181b2b] text-white rounded-xl font-bold mt-1 cursor-pointer border-0 shrink-0"
+            >
+              Selesai
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isImagePickerOpen && (
+        <div className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-center justify-center p-3">
+          <div className="bg-white rounded-3xl p-4 sm:p-5 max-w-xl w-full shadow-2xl flex flex-col gap-3 border border-[#E9EBED] max-h-[88dvh]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-sm uppercase tracking-wider text-[#181b2b]">Pilih Gambar Produk</h3>
+                <p className="mt-1 text-[10px] text-[#86899B]">Cari gambar referensi atau pilih dari galeri.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsImagePickerOpen(false)}
+                className="p-1 text-[#86899B] bg-transparent border-0 cursor-pointer"
+                aria-label="Tutup pemilih gambar"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#86899B]" />
+              <input
+                type="search"
+                value={searchReferenceImages}
+                onChange={(e) => setSearchReferenceImages(e.target.value)}
+                placeholder="Cari kopi, makanan, kue, minuman..."
+                className="w-full bg-[#F1F2F6] rounded-xl pl-9 pr-3 py-2.5 text-xs outline-none focus:ring-2 focus:ring-[#01a684]"
+                aria-label="Cari gambar referensi"
+              />
+            </div>
+
+            <label className="flex items-center justify-center gap-2 rounded-xl bg-[#01a684] px-3 py-2.5 text-xs font-bold text-white cursor-pointer hover:opacity-90">
+              <Upload size={14} />
+              {isCompressingImage ? 'Mengompresi gambar...' : 'Pilih dari Galeri / Kamera'}
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePickProductImage}
+                className="hidden"
+              />
+            </label>
+            <p className="-mt-2 text-center text-[9px] text-[#86899B]">
+              Ukuran file maksimal 5 MB. Gambar akan dikompresi sebelum disimpan.
+            </p>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 overflow-y-auto pr-0.5 flex-1 min-h-0">
+              {filteredReferenceImages.map((image) => (
+                <button
+                  key={image.name}
+                  type="button"
+                  onClick={() => {
+                    setFormImageUrl(image.url);
+                    setIsImagePickerOpen(false);
+                  }}
+                  className="relative overflow-hidden rounded-xl border border-[#E9EBED] bg-[#F8F9FB] text-left cursor-pointer p-0 hover:border-[#01a684]"
+                >
+                  <img
+                    src={image.url}
+                    alt={image.name}
+                    loading="lazy"
+                    className="w-full aspect-square object-cover"
+                  />
+                  <span className="block px-2 py-1.5 text-[10px] font-bold text-[#181b2b]">{image.name}</span>
+                  {formImageUrl === image.url && (
+                    <span className="absolute top-1.5 right-1.5 rounded-full bg-[#01a684] p-1 text-white">
+                      <Check size={12} />
+                    </span>
+                  )}
+                </button>
+              ))}
+              {filteredReferenceImages.length === 0 && (
+                <p className="col-span-full py-6 text-center text-xs text-[#86899B]">
+                  Tidak ada gambar referensi yang cocok.
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}

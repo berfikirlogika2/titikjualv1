@@ -27,6 +27,7 @@ import {
   Smartphone,
   FileCheck2,
   Mail,
+  LogOut,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
@@ -181,6 +182,17 @@ export default function OwnerDashboard() {
     } catch (err) {
       console.error('Gagal meminta izin notifikasi:', err);
     }
+  };
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error('Gagal keluar dari akun owner:', error.message);
+      alert('Gagal keluar dari akun: ' + error.message);
+      return;
+    }
+    localStorage.clear();
+    navigate('/login', { replace: true });
   };
 
   const loadExtraDrawerData = useCallback(async (ownerId) => {
@@ -1045,13 +1057,22 @@ export default function OwnerDashboard() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsDrawerOpen(false)}
-              className="w-full py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border-0 cursor-pointer mt-4 shrink-0"
-            >
-              Tutup Menu
-            </button>
+            <div className="mt-4 shrink-0 space-y-2">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full py-3 rounded-xl bg-rose-50 text-rose-700 font-bold text-xs border border-rose-200 cursor-pointer flex items-center justify-center gap-2"
+              >
+                <LogOut size={15} /> Keluar Akun
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen(false)}
+                className="w-full py-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border-0 cursor-pointer"
+              >
+                Tutup Menu
+              </button>
+            </div>
           </div>
           <div className="flex-1" onClick={() => setIsDrawerOpen(false)} />
         </div>

@@ -14,6 +14,7 @@ import {
   Store,
   LogOut,
 } from 'lucide-react';
+import { supabase } from '../supabaseClient';
 
 export default function OwnerBottomNav() {
   const navigate = useNavigate();
@@ -46,6 +47,17 @@ export default function OwnerBottomNav() {
     }
   };
 
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error('Gagal keluar dari akun owner:', error.message);
+      alert('Gagal keluar dari akun: ' + error.message);
+      return;
+    }
+    localStorage.clear();
+    navigate('/login', { replace: true });
+  };
+
   return (
     <>
       <style>{`
@@ -66,7 +78,7 @@ export default function OwnerBottomNav() {
         }
       `}</style>
 
-      <nav className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-md bg-white/85 backdrop-blur-xl border border-white/60 z-50 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-1.5 transition-all duration-300">
+      <nav className="md:hidden fixed bottom-[calc(env(safe-area-inset-bottom)+1rem)] left-1/2 -translate-x-1/2 w-[92%] max-w-md bg-white/85 backdrop-blur-xl border border-white/60 z-40 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-3xl p-1.5 transition-all duration-300">
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
@@ -141,7 +153,7 @@ export default function OwnerBottomNav() {
         <div className="p-3.5 border-t border-white/10 bg-black/20 shrink-0 flex flex-col gap-1.5">
           <button
             type="button"
-            onClick={() => navigate('/login')}
+            onClick={handleLogout}
             className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 py-2 px-3 rounded-xl text-[11px] font-bold transition-all cursor-pointer border-0"
           >
             <LogOut size={13} />

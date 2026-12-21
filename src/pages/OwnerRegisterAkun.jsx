@@ -35,6 +35,7 @@ export default function OwnerRegisterAkun() {
   const [password, setPassword] = useState(initialCredentials.password);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState(null);
+  const [toast, setToast] = useState(null);
 
   const getOwnerId = () => {
     const activeOwner = location.state?.ownerId || localStorage.getItem('owner_id');
@@ -180,12 +181,16 @@ export default function OwnerRegisterAkun() {
       `Username: ${createdCredentials.username}\nPassword: ${createdCredentials.password}`;
     try {
       await navigator.clipboard.writeText(credentialsText);
-      alert('Kredensial disalin ke clipboard!');
+      setToast({ message: 'Kredensial berhasil disalin.', success: true });
+      window.setTimeout(() => navigate('/owner/staf', { replace: true }), 900);
     } catch (error) {
       console.warn('Gagal menyalin kredensial ke clipboard:', error);
-      alert('Gagal menyalin otomatis. Silakan salin kredensial yang tampil secara manual.');
+      setToast({
+        message: 'Gagal menyalin otomatis. Salin kredensial yang tampil secara manual.',
+        success: false,
+      });
+      window.setTimeout(() => navigate('/owner/staf', { replace: true }), 1800);
     }
-    navigate('/owner/staf', { replace: true });
   };
 
   return (
@@ -313,6 +318,18 @@ export default function OwnerRegisterAkun() {
               <Copy size={16} /> Salin & Selesai
             </button>
           </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`fixed top-4 left-1/2 z-[70] -translate-x-1/2 flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-bold shadow-xl ${
+            toast.success ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
+          }`}
+          role="status"
+        >
+          {toast.success && <CheckCircle2 size={16} />}
+          {toast.message}
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { LoaderCircle } from 'lucide-react';
 import RequireRole from './RequireRole';
 
 // Halaman Autentikasi & Registrasi
@@ -48,7 +49,13 @@ const CashierPengaturan = lazy(() => import('./pages/CashierPengaturan.jsx'));
 export default function App() {
   return (
     <BrowserRouter>
-      <Suspense fallback={<div role="status">Memuat halaman...</div>}>
+      <Suspense
+        fallback={
+          <div className="min-h-dvh flex items-center justify-center text-[#01a684]" role="status" aria-label="Memuat">
+            <LoaderCircle size={20} className="animate-spin" />
+          </div>
+        }
+      >
         <Routes>
         {/* Default & Auth Routes */}
         <Route path="/" element={<Navigate to="/login" replace />} />

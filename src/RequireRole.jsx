@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { LoaderCircle } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import {
   canAccessOwnerDashboard,
@@ -97,7 +98,11 @@ export default function RequireRole({ role }) {
   }, [accessKey, pathname, role]);
 
   if (access.status === 'checking' || access.key !== accessKey) {
-    return <p role="status">Memeriksa sesi pengguna...</p>;
+    return (
+      <div className="min-h-dvh flex items-center justify-center text-[#01a684]" role="status" aria-label="Memeriksa sesi">
+        <LoaderCircle size={20} className="animate-spin" />
+      </div>
+    );
   }
   if (access.status === 'denied') {
     return <Navigate to="/login-form" replace />;

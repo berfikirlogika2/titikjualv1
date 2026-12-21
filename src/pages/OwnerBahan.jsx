@@ -472,12 +472,14 @@ export default function OwnerBahan() {
                 <input type="text" value={formNama} onChange={(e) => setFormNama(e.target.value)} placeholder="Cth: Biji Kopi Arabika" className="w-full bg-[#F1F2F6] rounded-xl p-2.5 font-medium outline-none text-xs" required />
               </div>
 
-              <div>
+              {editingId && (
+                <div>
                 <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Kategori</label>
                 <select value={formKategori} onChange={(e) => setFormKategori(e.target.value)} className="w-full bg-[#F1F2F6] rounded-xl p-2.5 font-medium outline-none text-xs">
                   {daftarKategori.map(k => <option key={k} value={k}>{k}</option>)}
                 </select>
-              </div>
+                </div>
+              )}
 
               {!editingId ? (
                 <>
@@ -503,9 +505,10 @@ export default function OwnerBahan() {
               ) : (
                 <div className="bg-emerald-50/60 p-3 rounded-2xl border border-emerald-200 flex flex-col gap-2">
                   <span className="text-[10px] font-bold uppercase text-[#01a684]">Menu Restock (Tambah Stok):</span>
+                  <span className="text-[10px] font-semibold text-slate-600">Satuan bahan: {formSatuan}</span>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[9px] font-bold uppercase text-[#86899B] mb-1">Stok Tambahan</label>
+                      <label className="block text-[9px] font-bold uppercase text-[#86899B] mb-1">Stok Tambahan ({formSatuan})</label>
                       <input type="number" step="any" value={formStokTambahan} onChange={(e) => setFormStokTambahan(e.target.value)} placeholder="Cth: 10" className="w-full bg-white rounded-xl p-2 font-bold outline-none border border-emerald-200 text-xs" />
                     </div>
                     <div>
@@ -518,8 +521,11 @@ export default function OwnerBahan() {
               )}
 
               <div>
-                <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Limit Min (Peringatan)</label>
+                <label className="block text-[10px] font-bold uppercase text-[#86899B] mb-1">Limit Min (Peringatan) · {formSatuan}</label>
                 <input type="number" step="any" value={formLimitMin} onChange={(e) => setFormLimitMin(e.target.value)} placeholder="5" className="w-full bg-[#F1F2F6] rounded-xl p-2.5 font-bold outline-none text-xs" />
+                <span className="text-[9px] text-[#86899B] mt-1 block">
+                  Peringatan saat stok di bawah {formLimitMin || '0'} {formSatuan}.
+                </span>
               </div>
 
               <div className="flex gap-2 mt-2">
