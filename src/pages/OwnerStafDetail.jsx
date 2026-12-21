@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Save, User } from 'lucide-react';
 import { supabase } from '../supabaseClient';
@@ -30,6 +30,7 @@ export default function OwnerStafDetail() {
   const { id } = useParams();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -44,15 +45,24 @@ export default function OwnerStafDetail() {
     targetBulanan: '15000000'
   });
 
+  const getCurrentOwnerId = useCallback(() => {
+    const ownerId = localStorage.getItem('owner_id');
+    if (!ownerId?.trim()) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return ownerId.trim();
+  }, []);
+
   // Ambil data detail karyawan dari Supabase berdasarkan ID di URL
   useEffect(() => {
     const fetchDetailStaf = async () => {
       setLoading(true);
+      setLoadError('');
       try {
+        const ownerId = getCurrentOwnerId();
         const { data, error } = await supabase
           .from('profiles')
           .select('*')
           .eq('id', id)
+          .eq('owner_id', ownerId)
           .single();
 
         if (error) throw error;
@@ -62,17 +72,18 @@ export default function OwnerStafDetail() {
             nama: data.full_name || data.username || '',
             jabatan: data.role ? data.role.toUpperCase() : 'STAFF',
             telepon: data.phone || '',
-            gajiPokok: (data.gaji_pokok || 3000000).toString(),
+            gajiPokok: (data.gaji_pokok ?? 3000000).toString(),
             periodeKomisi: data.periode_komisi || 'bulanan',
             tipeKomisi: data.tipe_komisi || 'persen',
-            nilaiKomisi: (data.nilai_komisi || 2).toString(),
-            targetHarian: (data.target_harian || 500000).toString(),
-            targetBulanan: (data.target_bulanan || 15000000).toString()
+            nilaiKomisi: (data.nilai_komisi ?? 2).toString(),
+            targetHarian: (data.target_harian ?? 500000).toString(),
+            targetBulanan: (data.target_bulanan ?? 15000000).toString()
           });
         }
       } catch (err) {
-        console.error('Gagal memuat detail karyawan:', err.message);
-        alert('Gagal memuat data karyawan.');
+        const message = err?.message || String(err);
+        setLoadError(message);
+        console.error('Gagal memuat detail karyawan:', message);
       } finally {
         setLoading(false);
       }
@@ -81,11 +92,12 @@ export default function OwnerStafDetail() {
     if (id) {
       fetchDetailStaf();
     }
-  }, [id]);
+  }, [getCurrentOwnerId, id]);
 
   const handleSave = async () => {
     setIsSubmitting(true);
     try {
+      const ownerId = getCurrentOwnerId();
       const payload = {
         full_name: formData.nama,
         phone: formData.telepon,
@@ -100,7 +112,8 @@ export default function OwnerStafDetail() {
       const { error } = await supabase
         .from('profiles')
         .update(payload)
-        .eq('id', id);
+        .eq('id', id)
+        .eq('owner_id', ownerId);
 
       if (error) throw error;
 
@@ -118,6 +131,23 @@ export default function OwnerStafDetail() {
     return (
       <div className="bg-[#F1F2F6] min-h-screen flex items-center justify-center text-xs text-[#86899B]">
         Memuat data karyawan...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="bg-[#F1F2F6] min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <p role="alert" className="text-sm font-bold text-rose-700">
+          Gagal memuat data karyawan: {loadError}
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate('/owner/staf')}
+          className="rounded-xl bg-[#01a684] px-4 py-2 text-sm font-bold text-white"
+        >
+          Kembali ke daftar staf
+        </button>
       </div>
     );
   }

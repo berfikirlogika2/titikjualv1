@@ -2,11 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Filter, Image as ImageIcon, X, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-
-const isExpenseType = (tx) => {
-  const t = String(tx?.type || '').toLowerCase();
-  return t === 'keluar' || t === 'pengeluaran' || t === 'expense';
-};
+import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
 
 export default function OwnerSemuaTransaksi() {
   const navigate = useNavigate();
@@ -116,7 +112,8 @@ export default function OwnerSemuaTransaksi() {
       });
 
       const formattedData = mergedRaw.map((tx, idx) => {
-        const isOut = isExpenseType(tx);
+        const isOut = isExpenseTransaction(tx);
+        const isIn = isIncomeTransaction(tx);
         const role = String(
           tx.role || (isOut && String(tx.notes || '').toLowerCase().includes('komisi') ? 'owner' : tx.cashier_name ? 'kasir' : 'owner')
         ).toLowerCase();
@@ -145,7 +142,7 @@ export default function OwnerSemuaTransaksi() {
         return {
           id: codeDisplay,
           date: tx.created_at ? String(tx.created_at).replace('T', ' ').substring(0, 16) : '-',
-          type: isOut ? 'Keluar' : 'Masuk',
+          type: isOut ? 'Keluar' : isIn ? 'Masuk' : String(tx.type || 'Tidak diketahui'),
           description: descText,
           productDetails: itemsSummary,
           amount: Number(tx.total_pay ?? tx.total_amount ?? 0),

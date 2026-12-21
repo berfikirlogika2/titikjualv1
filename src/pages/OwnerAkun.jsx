@@ -221,10 +221,11 @@ export default function OwnerAkun() {
           .eq('id', targetId);
 
         if (profErr) {
-          await supabase
+          const { error: fallbackError } = await supabase
             .from('profiles')
             .update({ full_name: cleanName })
             .eq('id', targetId);
+          if (fallbackError) throw fallbackError;
         }
       }
 

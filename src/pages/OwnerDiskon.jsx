@@ -182,7 +182,11 @@ export default function OwnerDiskon() {
       };
 
       if (editingId) {
-        const { error } = await supabase.from('discounts').update(payload).eq('id', editingId);
+        const { error } = await supabase
+          .from('discounts')
+          .update(payload)
+          .eq('id', editingId)
+          .eq('owner_id', ownerId);
         if (error) throw error;
         alert('Voucher diskon berhasil diperbarui!');
       } else {
@@ -203,7 +207,8 @@ export default function OwnerDiskon() {
   const handleDeleteDiscount = async (id) => {
     if (!window.confirm('Hapus voucher diskon ini?')) return;
     try {
-      const { error } = await supabase.from('discounts').delete().eq('id', id);
+      const ownerId = await getActiveOwnerId();
+      const { error } = await supabase.from('discounts').delete().eq('id', id).eq('owner_id', ownerId);
       if (error) throw error;
       setDiscounts((prev) => prev.filter((d) => d.id !== id));
     } catch (err) {

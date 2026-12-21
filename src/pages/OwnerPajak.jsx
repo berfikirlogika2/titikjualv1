@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+import { isIncomeTransaction } from '../transactionUtils';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -24,6 +25,7 @@ export default function OwnerPajak() {
   const navigate = useNavigate();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [taxOwnerUuid, setTaxOwnerUuid] = useState('');
   const [totalOmzetTahunan, setTotalOmzetTahunan] = useState(0);
 
@@ -39,7 +41,9 @@ export default function OwnerPajak() {
 
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    if (error) throw error;
 
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
@@ -47,11 +51,12 @@ export default function OwnerPajak() {
         localStorage.setItem('owner_id', metaOwner);
         return metaOwner;
       }
-      const { data: prof } = await supabase
+      const { data: prof, error } = await supabase
         .from('profiles')
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
+      if (error) throw error;
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -65,7 +70,9 @@ export default function OwnerPajak() {
   const resolveTaxOwnerUuid = async () => {
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    if (error) throw error;
 
     if (session?.user?.id && UUID_REGEX.test(session.user.id)) {
       return session.user.id;
@@ -82,6 +89,7 @@ export default function OwnerPajak() {
   useEffect(() => {
     const fetchTaxData = async () => {
       setLoading(true);
+      setLoadError('');
       try {
         const currentTxOwnerId = await getTxOwnerId();
         const currentTaxUuid = await resolveTaxOwnerUuid();
@@ -94,18 +102,13 @@ export default function OwnerPajak() {
           .eq('owner_id', currentTxOwnerId)
           .gte('created_at', startOfYear);
 
-        if (!txError && Array.isArray(txData) && txData.length > 0) {
-          const sumOmzet = txData.reduce((acc, curr) => {
-            const type = curr.type || 'Masuk';
-            if (type === 'Masuk') {
-              return acc + (Number(curr.total_pay) || 0);
-            }
-            return acc;
-          }, 0);
-          setTotalOmzetTahunan(sumOmzet);
-        } else {
-          setTotalOmzetTahunan(0);
-        }
+        if (txError) throw txError;
+        const sumOmzet = (txData || []).reduce(
+          (acc, curr) =>
+            isIncomeTransaction(curr) ? acc + (Number(curr.total_pay) || 0) : acc,
+          0
+        );
+        setTotalOmzetTahunan(sumOmzet);
 
         if (currentTaxUuid) {
           const { data: taxSettings, error: taxError } = await supabase
@@ -114,15 +117,20 @@ export default function OwnerPajak() {
             .eq('owner_id', currentTaxUuid)
             .maybeSingle();
 
-          if (!taxError && taxSettings) {
+          if (taxError) throw taxError;
+          if (taxSettings) {
             setTipePemilik(taxSettings.business_type || 'pribadi');
             setSudahPunyaNpwpd(Boolean(taxSettings.has_npwpd));
             setNomorNpwpd(taxSettings.npwpd_number || '');
             setPotongPajakDiStruk(Boolean(taxSettings.auto_tax_active));
           }
+        } else {
+          throw new Error('ID owner belum siap untuk memuat pengaturan pajak.');
         }
       } catch (err) {
-        console.error('Gagal memuat data pajak:', err.message);
+        const message = err?.message || String(err);
+        setLoadError(message);
+        console.error('Gagal memuat data pajak:', message);
       } finally {
         setLoading(false);
       }
@@ -135,6 +143,10 @@ export default function OwnerPajak() {
   const memenuhiSyaratPajak = totalOmzetTahunan >= thresholdOmzetPajak;
 
   const handleTogglePajakStruk = (checked) => {
+    if (loadError) {
+      alert('Data omzet/pajak belum berhasil dimuat. Coba muat ulang sebelum mengubah pengaturan.');
+      return;
+    }
     if (checked && !memenuhiSyaratPajak) {
       alert(
         `Omzet tahunan Anda belum mencapai batas minimum wajib pungut pajak daerah (Rp ${thresholdOmzetPajak.toLocaleString('id-ID')}).`
@@ -149,6 +161,10 @@ export default function OwnerPajak() {
   };
 
   const handleSaveSettings = async () => {
+    if (loadError) {
+      alert('Data pengaturan pajak belum berhasil dimuat. Coba muat ulang sebelum menyimpan.');
+      return;
+    }
     try {
       const targetUuid = taxOwnerUuid || (await resolveTaxOwnerUuid());
       if (!targetUuid) {
@@ -199,6 +215,22 @@ export default function OwnerPajak() {
       </header>
 
       <main className="p-3 lg:p-8 max-w-md md:max-w-3xl lg:max-w-7xl mx-auto flex flex-col lg:grid lg:grid-cols-12 gap-3 lg:gap-6 items-start">
+        {loadError && (
+          <div
+            role="alert"
+            className="lg:col-span-12 w-full rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+          >
+            <p className="font-bold">Gagal memuat data pajak dan omzet.</p>
+            <p className="mt-1">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 font-bold underline"
+            >
+              Coba muat ulang
+            </button>
+          </div>
+        )}
         <div className="lg:col-span-7 flex flex-col gap-3 lg:gap-5 w-full">
           <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-4 lg:p-7 shadow-md relative overflow-hidden flex flex-col justify-between">
             <div className="relative z-10 w-full">

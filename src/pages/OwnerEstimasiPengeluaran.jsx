@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
 
 const formatDotsNumber = (val) => {
   if (val === undefined || val === null || val === '') return '';
@@ -46,6 +47,7 @@ export default function OwnerEstimasiPengeluaran() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const [totalGajiTim, setTotalGajiTim] = useState(0);
   const [totalSisaKomisi, setTotalSisaKomisi] = useState(0);
@@ -65,7 +67,9 @@ export default function OwnerEstimasiPengeluaran() {
 
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    if (error) throw error;
 
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
@@ -73,12 +77,13 @@ export default function OwnerEstimasiPengeluaran() {
         localStorage.setItem('owner_id', metaOwner);
         return metaOwner;
       }
-      const { data: prof } = await supabase
+      const { data: prof, error } = await supabase
         .from('profiles')
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
 
+      if (error) throw error;
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -90,33 +95,45 @@ export default function OwnerEstimasiPengeluaran() {
   useEffect(() => {
     const loadEstimateData = async () => {
       setLoading(true);
+      setLoadError('');
       try {
         const ownerId = await getActiveOwnerId();
         const now = new Date();
-        const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const daysSinceMonday = now.getDay() === 0 ? 6 : now.getDay() - 1;
+        const startOfWeek = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate() - daysSinceMonday
+        );
+        const firstDay = monthStart.toISOString();
+        const transactionStart =
+          startOfWeek < monthStart ? startOfWeek.toISOString() : firstDay;
 
-        const [{ data: staffData }, { data: txData }, { data: payoutData }, { data: estData }] =
-          await Promise.all([
-            supabase.from('profiles').select('*').eq('owner_id', ownerId),
-            supabase
-              .from('transactions')
-              .select('id, total_pay, type, cashier_name, staff_helper, notes, created_at')
-              .eq('owner_id', ownerId)
-              .gte('created_at', firstDay),
-            supabase.from('commission_payouts').select('*').eq('owner_id', ownerId),
-            supabase.from('monthly_expense_estimates').select('*').eq('owner_id', ownerId).maybeSingle(),
-          ]);
+        const results = await Promise.all([
+          supabase.from('profiles').select('*').eq('owner_id', ownerId),
+          supabase
+            .from('transactions')
+            .select('id, total_pay, type, cashier_name, staff_helper, notes, created_at')
+            .eq('owner_id', ownerId)
+            .gte('created_at', transactionStart),
+          supabase.from('commission_payouts').select('*').eq('owner_id', ownerId),
+          supabase.from('monthly_expense_estimates').select('*').eq('owner_id', ownerId).maybeSingle(),
+        ]);
+        const queryError = results.find((result) => result.error)?.error;
+        if (queryError) throw queryError;
+
+        const [{ data: staffData }, { data: txData }, { data: payoutData }, { data: estData }] = results;
 
         const allTx = txData || [];
-        const validSales = allTx.filter((t) => {
-          const tipe = (t.type || 'Masuk').toLowerCase();
-          return tipe !== 'keluar' && tipe !== 'pengeluaran';
-        });
+        const validSales = allTx.filter((transaction) => isIncomeTransaction(transaction));
 
-        const totalRevenue = validSales.reduce(
-          (sum, t) => sum + Number(t.total_pay ?? 0),
-          0
-        );
+        const totalRevenue = validSales
+          .filter((transaction) => new Date(transaction.created_at) >= monthStart)
+          .reduce(
+            (sum, t) => sum + Number(t.total_pay ?? 0),
+            0
+          );
         setOmzetBulanIni(totalRevenue);
 
         let sumGaji = 0;
@@ -155,23 +172,39 @@ export default function OwnerEstimasiPengeluaran() {
               : 0;
 
           const paidFromPayouts = (payoutData || [])
-            .filter(
-              (p) =>
-                String(p.staff_id) === String(st.id) ||
-                (sName && (p.staff_name || '').trim().toLowerCase() === sName)
-            )
+            .filter((p) => {
+              const paidAt = p.paid_at ? new Date(p.paid_at) : null;
+              const isCurrentPeriod =
+                paidAt &&
+                !Number.isNaN(paidAt.getTime()) &&
+                paidAt >= periodStart &&
+                paidAt <= now;
+              return (
+                isCurrentPeriod &&
+                (String(p.staff_id) === String(st.id) ||
+                  (sName && (p.staff_name || '').trim().toLowerCase() === sName))
+              );
+            })
             .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
           const paidFromTx = allTx
             .filter((t) => {
-              const tipe = (t.type || '').toLowerCase();
-              if (tipe !== 'keluar' && tipe !== 'pengeluaran') return false;
+              if (!isExpenseTransaction(t)) return false;
+              const paidAt = t.created_at ? new Date(t.created_at) : null;
+              if (
+                !paidAt ||
+                Number.isNaN(paidAt.getTime()) ||
+                paidAt < periodStart ||
+                paidAt > now
+              ) {
+                return false;
+              }
               const notes = (t.notes || '').toLowerCase();
               return notes.includes('komisi') && sName && notes.includes(sName);
             })
             .reduce((sum, t) => sum + Number(t.total_pay ?? 0), 0);
 
-          const sisaKomisi = Math.max(0, grossKomisi - (paidFromPayouts + paidFromTx));
+          const sisaKomisi = Math.max(0, grossKomisi - Math.max(paidFromPayouts, paidFromTx));
           sumRemainingKomisi += sisaKomisi;
 
           return {
@@ -196,7 +229,9 @@ export default function OwnerEstimasiPengeluaran() {
           setCatatan(estData.catatan || '');
         }
       } catch (err) {
-        console.error('Gagal memuat estimasi pengeluaran:', err.message);
+        const message = err?.message || String(err);
+        setLoadError(message);
+        console.error('Gagal memuat estimasi pengeluaran:', message);
       } finally {
         setLoading(false);
       }
@@ -217,6 +252,10 @@ export default function OwnerEstimasiPengeluaran() {
 
   const handleSaveEstimate = async (e) => {
     e.preventDefault();
+    if (loadError) {
+      alert('Data estimasi belum berhasil dimuat. Muat ulang halaman sebelum menyimpan.');
+      return;
+    }
     setSaving(true);
     try {
       const ownerId = await getActiveOwnerId();
@@ -263,6 +302,22 @@ export default function OwnerEstimasiPengeluaran() {
       </header>
 
       <main className="p-3 lg:p-8 max-w-5xl mx-auto flex flex-col gap-4 lg:gap-6">
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+          >
+            <p className="font-bold">Gagal memuat data estimasi pengeluaran.</p>
+            <p className="mt-1">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 font-bold underline"
+            >
+              Coba muat ulang
+            </button>
+          </div>
+        )}
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-rose-900/80 text-white rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-3">
           <span className="text-[10px] lg:text-xs font-bold text-rose-300 uppercase tracking-widest flex items-center gap-1.5">
             <Calculator size={13} /> PROYEKSI BEBAN OPERASIONAL / BULAN
@@ -464,7 +519,7 @@ export default function OwnerEstimasiPengeluaran() {
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || loading || Boolean(loadError)}
               className="px-5 py-3 rounded-xl bg-[#01A684] hover:opacity-95 text-white font-bold text-xs border-0 cursor-pointer flex items-center justify-center gap-2 shrink-0"
             >
               <Save size={15} />

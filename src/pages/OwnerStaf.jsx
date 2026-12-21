@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
 
 const formatRupiah = (val) => {
   if (val === undefined || val === null || val === '') return '';
@@ -132,6 +133,7 @@ export default function OwnerStaf() {
   const [transactions, setTransactions] = useState([]);
   const [payouts, setPayouts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
@@ -195,7 +197,9 @@ export default function OwnerStaf() {
 
     const {
       data: { session },
+      error,
     } = await supabase.auth.getSession();
+    if (error) throw error;
 
     if (session?.user) {
       const metaOwner = session.user.user_metadata?.owner_id;
@@ -203,12 +207,13 @@ export default function OwnerStaf() {
         localStorage.setItem('owner_id', metaOwner);
         return metaOwner;
       }
-      const { data: prof } = await supabase
+      const { data: prof, error } = await supabase
         .from('profiles')
         .select('owner_id')
         .eq('id', session.user.id)
         .maybeSingle();
 
+      if (error) throw error;
       if (prof?.owner_id) {
         localStorage.setItem('owner_id', prof.owner_id);
         return prof.owner_id;
@@ -219,12 +224,23 @@ export default function OwnerStaf() {
 
   const fetchStaffAndSales = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const currentOwnerId = await getActiveOwnerId();
       const now = new Date();
       const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const daysSinceMonday = now.getDay() === 0 ? 6 : now.getDay() - 1;
+      const startOfWeek = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - daysSinceMonday
+      );
+      const transactionStart =
+        startOfWeek < new Date(now.getFullYear(), now.getMonth(), 1)
+          ? startOfWeek.toISOString()
+          : firstDayOfMonth;
 
-      const [{ data: profilesData }, { data: txData }, { data: payoutData }] = await Promise.all([
+      const results = await Promise.all([
         supabase
           .from('profiles')
           .select('*')
@@ -234,15 +250,21 @@ export default function OwnerStaf() {
           .from('transactions')
           .select('id, invoice_no, total_pay, type, cashier_name, staff_helper, notes, created_at')
           .eq('owner_id', currentOwnerId)
-          .gte('created_at', firstDayOfMonth),
+          .gte('created_at', transactionStart),
         supabase.from('commission_payouts').select('*').eq('owner_id', currentOwnerId),
       ]);
 
+      const queryError = results.find((result) => result.error)?.error;
+      if (queryError) throw queryError;
+
+      const [{ data: profilesData }, { data: txData }, { data: payoutData }] = results;
       setStaffList(profilesData || []);
       setTransactions(txData || []);
       setPayouts(payoutData || []);
     } catch (err) {
-      console.error('Gagal memuat data staf & komisi:', err.message);
+      const message = err?.message || String(err);
+      setLoadError(message);
+      console.error('Gagal memuat data staf & komisi:', message);
     } finally {
       setLoading(false);
     }
@@ -264,8 +286,7 @@ export default function OwnerStaf() {
     const periodStart = getPeriodStartDate(periodType);
 
     const salesTx = transactions.filter((t) => {
-      const tipe = (t.type || 'Masuk').toLowerCase();
-      return tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense';
+      return isIncomeTransaction(t.type);
     });
 
     const matchedAllSalesTx = salesTx.filter((t) => {
@@ -304,29 +325,35 @@ export default function OwnerStaf() {
 
     const paidFromPayouts = payouts
       .filter((p) => {
+        const paidAt = p.paid_at ? new Date(p.paid_at) : null;
+        const isCurrentPeriod =
+          paidAt &&
+          !Number.isNaN(paidAt.getTime()) &&
+          paidAt >= periodStart &&
+          paidAt <= new Date();
         const sameId = String(p.staff_id) === String(staff.id);
         const sameName = (p.staff_name || '').trim().toLowerCase() === staffName;
-        return sameId || (staffName && sameName);
+        return isCurrentPeriod && (sameId || (staffName && sameName));
       })
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
 
     const paidFromExpenseTx = transactions
       .filter((t) => {
-        const tipe = (t.type || '').toLowerCase();
-        if (tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense') return false;
+        if (!isExpenseTransaction(t.type)) return false;
+        const paidAt = t.created_at ? new Date(t.created_at) : null;
+        if (!paidAt || Number.isNaN(paidAt.getTime()) || paidAt < periodStart) return false;
         const notes = (t.notes || '').toLowerCase();
         return notes.includes('komisi') && staffName && notes.includes(staffName);
       })
       .reduce((sum, t) => sum + Number(t.total_pay ?? 0), 0);
 
-    const totalPaidCommission = paidFromPayouts + paidFromExpenseTx;
+    const totalPaidCommission = Math.max(paidFromPayouts, paidFromExpenseTx);
     const remainingCommission = Math.max(0, grossCommission - totalPaidCommission);
     const baseSalary = Number(staff.gaji_pokok || 0);
 
     const totalPaidSalary = transactions
       .filter((t) => {
-        const tipe = (t.type || '').toLowerCase();
-        if (tipe !== 'keluar' && tipe !== 'pengeluaran' && tipe !== 'expense') return false;
+        if (!isExpenseTransaction(t.type)) return false;
         const notes = (t.notes || '').toLowerCase();
         return notes.includes('gaji') && staffName && notes.includes(staffName);
       })
@@ -401,14 +428,19 @@ export default function OwnerStaf() {
     setIsModalOpen(true);
   };
 
-  const persistStaffWithFallback = async (fullPayload, corePayload, isUpdate, targetId) => {
+  const persistStaffWithFallback = async (fullPayload, corePayload, isUpdate, targetId, ownerId) => {
     if (isUpdate) {
-      const { error } = await supabase.from('profiles').update(fullPayload).eq('id', targetId);
+      const { error } = await supabase
+        .from('profiles')
+        .update(fullPayload)
+        .eq('id', targetId)
+        .eq('owner_id', ownerId);
       if (!error) return;
       const { error: fallbackErr } = await supabase
         .from('profiles')
         .update(corePayload)
-        .eq('id', targetId);
+        .eq('id', targetId)
+        .eq('owner_id', ownerId);
       if (fallbackErr) throw fallbackErr;
     } else {
       const { error } = await supabase.from('profiles').insert([fullPayload]);
@@ -489,7 +521,7 @@ export default function OwnerStaf() {
       };
 
       if (editingStaff) {
-        await persistStaffWithFallback(fullPayload, corePayload, true, editingStaff.id);
+        await persistStaffWithFallback(fullPayload, corePayload, true, editingStaff.id, currentOwnerId);
         saveLocalStaffOverride(editingStaff.id, commissionSettings);
         saveLocalStaffOverride(formName.trim().toLowerCase(), commissionSettings);
 
@@ -511,7 +543,8 @@ export default function OwnerStaf() {
           { id: newId, ...fullPayload },
           { id: newId, ...corePayload },
           false,
-          null
+          null,
+          currentOwnerId
         );
         saveLocalStaffOverride(newId, commissionSettings);
         saveLocalStaffOverride(formName.trim().toLowerCase(), commissionSettings);
@@ -557,45 +590,21 @@ export default function OwnerStaf() {
       const staffName = payModalData.staff.full_name || payModalData.staff.username || 'Staf';
       const staffRole = (payModalData.staff.role || 'kasir').toUpperCase();
       const nowIso = new Date().toISOString();
-      const invoiceCode = `KOM-${Date.now().toString().slice(-8)}`;
+      const invoiceCode = `KOM-${crypto.randomUUID().replace(/-/g, '')}`;
       const cleanNotes =
         payNotesInput.trim() || `Pembayaran komisi ${staffName} (${staffRole})`;
 
-      const { error: payoutErr } = await supabase.from('commission_payouts').insert([
-        {
-          owner_id: ownerId,
-          staff_id: payModalData.staff.id,
-          staff_name: staffName,
-          staff_role: staffRole,
-          amount: amountToPay,
-          notes: `${invoiceCode} • ${cleanNotes}`,
-          paid_at: nowIso,
-        },
-      ]);
-
-      if (payoutErr) {
-        console.warn('Payout log warning:', payoutErr.message);
-      }
-
-      const { error: txErr } = await supabase.from('transactions').insert([
-        {
-          owner_id: ownerId,
-          invoice_no: invoiceCode,
-          cashier_name: staffName,
-          type: 'Keluar',
-          subtotal: amountToPay,
-          tax: 0,
-          discount: 0,
-          total_pay: amountToPay,
-          amount_paid: amountToPay,
-          change_amount: 0,
-          payment_method: 'Transfer',
-          notes: `[Komisi] ${staffRole} - ${staffName}: ${cleanNotes}`,
-          created_at: nowIso,
-        },
-      ]);
-
-      if (txErr) throw txErr;
+      const { error } = await supabase.rpc('record_owner_commission_payment', {
+        p_owner_id: ownerId,
+        p_staff_id: payModalData.staff.id,
+        p_staff_name: staffName,
+        p_staff_role: staffRole,
+        p_amount: amountToPay,
+        p_invoice_code: invoiceCode,
+        p_notes: cleanNotes,
+        p_paid_at: nowIso,
+      });
+      if (error) throw error;
 
       alert(
         `Komisi Rp ${formatRupiah(
@@ -675,7 +684,12 @@ export default function OwnerStaf() {
   const handleDeleteStaff = async (id) => {
     if (!window.confirm('Hapus anggota staf ini dari daftar?')) return;
     try {
-      const { error } = await supabase.from('profiles').delete().eq('id', id);
+      const ownerId = await getActiveOwnerId();
+      const { error } = await supabase
+        .from('profiles')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', ownerId);
       if (error) throw error;
       setStaffList((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
@@ -702,6 +716,22 @@ export default function OwnerStaf() {
       </header>
 
       <main className="p-3 lg:p-8 max-w-7xl mx-auto flex flex-col gap-4 lg:gap-6">
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+          >
+            <p className="font-bold">Gagal memuat data staf dan komisi.</p>
+            <p className="mt-1">{loadError}</p>
+            <button
+              type="button"
+              onClick={fetchStaffAndSales}
+              className="mt-2 font-bold underline"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
         <div className="bg-gradient-to-br from-[#181b2b] via-[#23273a] to-[#01a684]/80 text-white rounded-2xl lg:rounded-3xl p-5 lg:p-8 shadow-md flex flex-col gap-2">
           <span className="text-[10px] lg:text-xs font-bold text-emerald-400 uppercase tracking-widest flex items-center gap-1.5">
             <TrendingUp size={13} /> GAJI POKOK &amp; KOMISI OPSIONAL PER ROLE

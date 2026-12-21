@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
 
 const getActiveOwnerId = async () => {
   const {
@@ -341,13 +342,12 @@ export default function OwnerDashboard() {
 
       (txs || []).forEach((curr) => {
         const amount = Number(curr.total_pay ?? 0);
-        const type = String(curr.type || 'Masuk').toLowerCase();
         const notesLower = String(curr.notes || '').toLowerCase();
 
-        if (type === 'masuk') {
+        if (isIncomeTransaction(curr)) {
           totalOmzet += amount;
           countTrx++;
-        } else if (type === 'keluar' || type === 'pengeluaran' || type === 'expense') {
+        } else if (isExpenseTransaction(curr)) {
           totalKeluarDariTx += amount;
           if (notesLower.includes('komisi')) {
             komisiDariTx += amount;
@@ -387,7 +387,7 @@ export default function OwnerDashboard() {
       const pctLain = Math.max(0, 100 - (pctKomisi + pctBahan + pctOps));
 
       const validMonthlySales = (monthlyTxs || []).filter(
-        (t) => !['keluar', 'pengeluaran', 'expense'].includes(String(t.type || 'Masuk').toLowerCase())
+        (transaction) => isIncomeTransaction(transaction)
       );
 
       let sumGajiKomisi = 0;

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import OwnerBottomNav from './OwnerBottomNav';
 import { supabase } from '../supabaseClient';
+import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
 
 const parseJsonSafe = (raw, fallback = []) => {
   if (!raw) return fallback;
@@ -371,9 +372,8 @@ export default function OwnerLaporan() {
 
         txData.forEach((tx) => {
           const amount = Number(tx.total_pay ?? 0) || 0;
-          const rawType = String(tx.type || 'Masuk').toLowerCase();
-          const isKeluar =
-            rawType === 'keluar' || rawType === 'pengeluaran' || rawType === 'expense';
+          const isKeluar = isExpenseTransaction(tx);
+          const isMasuk = isIncomeTransaction(tx);
           const notesLower = String(tx.notes || '').toLowerCase();
           const isCommissionTx = isKeluar && notesLower.includes('komisi');
 
@@ -382,20 +382,20 @@ export default function OwnerLaporan() {
           const bKey = getBucketKeyByGranularity(txDateObj, chartGranularity);
           const slotIdx = slotIndexByKey.get(bKey);
 
-          const hppProdukTx = !isKeluar ? Math.round(calcSoldItemsHpp(tx)) : 0;
+          const hppProdukTx = isMasuk ? Math.round(calcSoldItemsHpp(tx)) : 0;
           const keluarChartVal = isKeluar ? Math.round(amount) : 0;
 
           if (slotIdx !== undefined) {
-            if (!isKeluar) {
+            if (isMasuk) {
               slots[slotIdx].masuk += amount;
               slots[slotIdx].keluar += hppProdukTx;
-            } else {
+            } else if (isKeluar) {
               slots[slotIdx].keluar += keluarChartVal;
             }
           }
 
           if (isInsideActiveFilter(txDateObj)) {
-            if (!isKeluar) {
+            if (isMasuk) {
               totalOmzet += amount;
               totalHppProdukTerjual += hppProdukTx;
 
@@ -414,7 +414,7 @@ export default function OwnerLaporan() {
                 amount: `+ Rp ${amount.toLocaleString('id-ID')}`,
                 isLoss: false,
               });
-            } else {
+            } else if (isKeluar) {
               if (isCommissionTx) {
                 totalKomisiTx += amount;
               } else {

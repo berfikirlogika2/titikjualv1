@@ -677,7 +677,11 @@ export default function OwnerProduk() {
       };
 
       if (editingId) {
-        const { error } = await supabase.from('products').update(payload).eq('id', editingId);
+        const { error } = await supabase
+          .from('products')
+          .update(payload)
+          .eq('id', editingId)
+          .eq('owner_id', currentOwnerId);
         if (error) throw error;
         alert('Produk & resep berhasil diperbarui!');
       } else {
@@ -699,7 +703,8 @@ export default function OwnerProduk() {
   const handleDeleteProduk = async (id) => {
     if (!window.confirm('Hapus produk ini dari katalog?')) return;
     try {
-      const { error } = await supabase.from('products').delete().eq('id', id);
+      const ownerId = await getActiveOwnerId();
+      const { error } = await supabase.from('products').delete().eq('id', id).eq('owner_id', ownerId);
       if (error) throw error;
       setProducts((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {
