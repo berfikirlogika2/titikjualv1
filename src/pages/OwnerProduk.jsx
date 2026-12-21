@@ -8,7 +8,6 @@ import {
   Settings2,
   X,
   Check,
-  Sparkles,
   Package,
   Layers,
   Bot,
@@ -42,6 +41,10 @@ const getProductInitials = (name) => {
 
 const DEFAULT_PRODUCT_CATEGORIES = ['Minuman', 'Makanan', 'Snack', 'Paket', 'Lainnya'];
 const MAX_PRODUCT_IMAGE_SIZE = 5 * 1024 * 1024;
+const isMissingImageUrlColumnError = (error) => {
+  const message = (error?.message || '').toLowerCase();
+  return message.includes('image_url') && message.includes('schema cache');
+};
 const PRODUCT_IMAGE_REFERENCES = [
   {
     name: 'Kopi',
@@ -161,7 +164,6 @@ export default function OwnerProduk() {
   const [products, setProducts] = useState([]);
   const [masterBahan, setMasterBahan] = useState([]);
   const [totalGajiStafBulanan, setTotalGajiStafBulanan] = useState(0);
-  const [namaUsaha, setNamaUsaha] = useState('');
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -198,11 +200,10 @@ export default function OwnerProduk() {
   const [pakaiVarian, setPakaiVarian] = useState(false);
   const [varianList, setVarianList] = useState([]);
 
-  const [overheadBulanan, setOverheadBulanan] = useState('1500000');
+  const [overheadBulanan, setOverheadBulanan] = useState('0');
   const [kemasanPerPorsi, setKemasanPerPorsi] = useState('1200');
   const [estimasiPorsiBulanan, setEstimasiPorsiBulanan] = useState('1000');
-  const [aiMarketInsight, setAiMarketInsight] = useState(null);
-  const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
+  const [marketSearchQuery, setMarketSearchQuery] = useState('');
 
   const getActiveOwnerId = useCallback(async () => {
     const localId = localStorage.getItem('owner_id');
@@ -237,7 +238,7 @@ export default function OwnerProduk() {
         { data: prodData },
         { data: bahanData },
         { data: stafData },
-        { data: settingsData, error: settingsError },
+        { data: expenseData, error: expenseError },
       ] = await Promise.all([
         supabase
           .from('products')
@@ -251,25 +252,25 @@ export default function OwnerProduk() {
           .order('nama', { ascending: true }),
         supabase
           .from('profiles')
-          .select('gaji_pokok, role')
+          .select('gaji_pokok, uang_makan, tunjangan, role')
           .eq('owner_id', currentOwnerId),
         supabase
-          .from('store_settings')
-          .select('nama_toko')
+          .from('monthly_expense_estimates')
+          .select('listrik_air, sewa_tempat, internet_wifi, maintenance, lainnya')
           .eq('owner_id', currentOwnerId)
           .maybeSingle(),
       ]);
-      if (settingsError) throw settingsError;
+      if (expenseError) throw expenseError;
 
       setProducts(prodData || []);
       setMasterBahan(bahanData || []);
-      let cachedBusinessName = '';
-      try {
-        cachedBusinessName = JSON.parse(localStorage.getItem('pos_store_settings') || '{}').nama_toko || '';
-      } catch (error) {
-        console.warn('Gagal membaca nama usaha tersimpan:', error);
-      }
-      setNamaUsaha(settingsData?.nama_toko || cachedBusinessName || 'Usaha Anda');
+      const totalBiayaOperasional =
+        Number(expenseData?.listrik_air || 0) +
+        Number(expenseData?.sewa_tempat || 0) +
+        Number(expenseData?.internet_wifi || 0) +
+        Number(expenseData?.maintenance || 0) +
+        Number(expenseData?.lainnya || 0);
+      setOverheadBulanan(formatRupiah(totalBiayaOperasional));
 
       setKategoriError('');
       try {
@@ -300,7 +301,12 @@ export default function OwnerProduk() {
 
       const sumGaji = (stafData || []).reduce((acc, s) => {
         if (s.role !== 'owner') {
-          return acc + (Number(s.gaji_pokok) || 0);
+          return (
+            acc +
+            (Number(s.gaji_pokok) || 0) +
+            (Number(s.uang_makan) || 0) +
+            (Number(s.tunjangan) || 0)
+          );
         }
         return acc;
       }, 0);
@@ -345,79 +351,36 @@ export default function OwnerProduk() {
   const bebanTetapPerPorsi = bebanMaintenancePerPorsi + gajiStafPerPorsi;
   const biayaKemasanNum = parseRupiah(kemasanPerPorsi);
   const totalOverheadPerPorsi = Math.round(bebanTetapPerPorsi + biayaKemasanNum);
-
-  const totalHppRekomendasi = Math.round(
-    (tipeStok === 'bahan' ? totalModalBahanUtama : parseRupiah(formHpp)) + totalOverheadPerPorsi
-  );
-  const hppForMargin =
+  const hppDasarPerPorsi =
     parseRupiah(formHpp) > 0
       ? parseRupiah(formHpp)
       : tipeStok === 'bahan'
-        ? Math.round(totalModalBahanUtama)
+        ? totalModalBahanUtama
         : 0;
+
+  const totalHppRekomendasi = Math.round(
+    hppDasarPerPorsi + totalOverheadPerPorsi
+  );
   const hargaJualForMargin = parseRupiah(formHargaJual);
   const marginPercentage =
     hargaJualForMargin > 0
-      ? ((hargaJualForMargin - hppForMargin) / hargaJualForMargin) * 100
+      ? ((hargaJualForMargin - totalHppRekomendasi) / hargaJualForMargin) * 100
       : 0;
 
   const roundTo500 = (num) => Math.ceil(num / 500) * 500;
   const priceForMargin = (margin) =>
     totalHppRekomendasi > 0 ? roundTo500(totalHppRekomendasi / (1 - margin)) : 0;
-  const aiPriceTiers = [
-    {
-      id: 'kompetitif',
-      label: 'Harga Kompetitif',
-      marginLabel: 'Margin ~35%',
-      desc: 'Cocok untuk menarik pelanggan baru & bersaing harga sekitar.',
-      price: priceForMargin(0.35),
-    },
-    {
-      id: 'standar',
-      label: 'Harga Seimbang',
-      marginLabel: 'Margin ~55%',
-      desc: 'Keseimbangan ideal antara profit bersih dan daya beli pasar.',
-      price: priceForMargin(0.55),
-      recommended: true,
-    },
-    {
-      id: 'premium',
-      label: 'Harga Premium',
-      marginLabel: 'Margin ~80%',
-      desc: 'Memberi ruang lebih besar untuk biaya layanan dan promosi.',
-      price: priceForMargin(0.8),
-    },
-  ];
+  const hargaJualRekomendasi = priceForMargin(0.55);
+  const targetOmzetBulanan = hargaJualRekomendasi * porsiBulananNum;
 
-  const handleRunAiAnalysis = () => {
-    setIsAnalyzingAi(true);
-    setTimeout(() => {
-      const namaLower = (formNama || 'Produk').toLowerCase();
-      let pasarRange = 'Rp 15.000 – Rp 22.000';
-      let saranStrategi = 'Pertimbangkan daya beli pelanggan dan pastikan biaya operasional tercakup.';
-
-      if (namaLower.includes('kopi') || namaLower.includes('latte') || namaLower.includes('aren')) {
-        pasarRange = 'Rp 16.000 – Rp 25.000';
-        saranStrategi =
-          'Bandingkan dengan harga minuman sejenis di area usaha Anda dan pertimbangkan paket bundling untuk menaikkan nilai transaksi.';
-      } else if (namaLower.includes('teh') || namaLower.includes('tea') || namaLower.includes('es')) {
-        pasarRange = 'Rp 8.000 – Rp 15.000';
-        saranStrategi =
-          'Pastikan biaya kemasan dan operasional tetap diperhitungkan agar margin produk terjaga.';
-      } else if (namaLower.includes('nasi') || namaLower.includes('ayam') || namaLower.includes('mie')) {
-        pasarRange = 'Rp 18.000 – Rp 32.000';
-        saranStrategi =
-          'Perhatikan perubahan harga bahan baku dan tinjau ulang HPP secara berkala.';
-      }
-
-      setAiMarketInsight({
-        context: `Rekomendasi untuk ${formNama.trim() || 'produk baru'} di ${namaUsaha}.`,
-        pasarRange,
-        saranStrategi,
-        updatedAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-      });
-      setIsAnalyzingAi(false);
-    }, 650);
+  const handleSearchMarketPrices = () => {
+    const query = [formNama.trim(), formKategori, 'harga menu sekitar'].filter(Boolean).join(' ');
+    setMarketSearchQuery(query);
+    window.open(
+      `https://www.google.com/search?q=${encodeURIComponent(query)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
   const handlePickProductImage = async (e) => {
@@ -521,7 +484,7 @@ export default function OwnerProduk() {
     setFormHargaJual('');
     setPakaiVarian(false);
     setVarianList([]);
-    setAiMarketInsight(null);
+    setMarketSearchQuery('');
     setIsModalOpen(true);
   };
 
@@ -563,7 +526,7 @@ export default function OwnerProduk() {
     const hasVar = Boolean(item.pakai_varian) || (Array.isArray(parsedVarian) && parsedVarian.length > 0);
     setPakaiVarian(hasVar);
     setVarianList(Array.isArray(parsedVarian) ? parsedVarian : []);
-    setAiMarketInsight(null);
+    setMarketSearchQuery('');
     setIsModalOpen(true);
   };
 
@@ -676,20 +639,31 @@ export default function OwnerProduk() {
         image_url: formImageUrl ? formImageUrl : null,
       };
 
-      if (editingId) {
-        const { error } = await supabase
-          .from('products')
-          .update(payload)
-          .eq('id', editingId)
-          .eq('owner_id', currentOwnerId);
-        if (error) throw error;
-        alert('Produk & resep berhasil diperbarui!');
-      } else {
-        const { error } = await supabase.from('products').insert([payload]);
-        if (error) throw error;
-        alert('Produk & resep baru berhasil ditambahkan!');
+      const saveProduct = (productPayload) =>
+        editingId
+          ? supabase
+              .from('products')
+              .update(productPayload)
+              .eq('id', editingId)
+              .eq('owner_id', currentOwnerId)
+          : supabase.from('products').insert([productPayload]);
+      let saveResult = await saveProduct(payload);
+      let imageNotSaved = false;
+      if (saveResult.error) {
+        if (!isMissingImageUrlColumnError(saveResult.error)) throw saveResult.error;
+        const productWithoutImage = { ...payload };
+        delete productWithoutImage.image_url;
+        saveResult = await saveProduct(productWithoutImage);
+        if (saveResult.error) throw saveResult.error;
+        imageNotSaved = true;
       }
 
+      const actionLabel = editingId ? 'Produk & resep berhasil diperbarui!' : 'Produk & resep baru berhasil ditambahkan!';
+      alert(
+        imageNotSaved
+          ? `${actionLabel}\nGambar belum tersimpan karena kolom image_url belum tersedia. Terapkan migrasi Supabase agar gambar dapat disimpan.`
+          : actionLabel
+      );
       setIsModalOpen(false);
       await fetchAllData();
     } catch (err) {
@@ -1240,77 +1214,81 @@ export default function OwnerProduk() {
                   </span>
                   <button
                     type="button"
-                    onClick={handleRunAiAnalysis}
-                    disabled={isAnalyzingAi}
+                    onClick={handleSearchMarketPrices}
+                    disabled={!formNama.trim()}
                     className="px-2.5 py-1 rounded-lg bg-[#181b2b] text-white font-bold text-[10px] border-0 cursor-pointer flex items-center gap-1"
                   >
-                    <Sparkles size={11} /> {isAnalyzingAi ? 'Analisis...' : 'Analisis'}
+                    <Search size={11} /> Analisis harga pasar
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-[10px]">
-                  <div>
-                    <span className="text-[#86899B] block font-bold">Kemasan/Porsi</span>
-                    <input
-                      type="text"
-                      value={kemasanPerPorsi}
-                      onChange={(e) => setKemasanPerPorsi(formatRupiah(parseRupiah(e.target.value)))}
-                      className="w-full bg-white rounded-lg p-1.5 font-bold border border-emerald-200 mt-0.5 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[#86899B] block font-bold">Maintenance/Bln</span>
+                <div className="grid grid-cols-2 gap-2 text-[10px]">
+                  <label className="text-[#86899B] font-bold">
+                    Beban operasional tetap / bulan
                     <input
                       type="text"
                       value={overheadBulanan}
                       onChange={(e) => setOverheadBulanan(formatRupiah(parseRupiah(e.target.value)))}
-                      className="w-full bg-white rounded-lg p-1.5 font-bold border border-emerald-200 mt-0.5 outline-none"
+                      className="w-full bg-white text-[#181b2b] rounded-lg p-2 font-bold border border-emerald-200 mt-1 outline-none"
                     />
+                  </label>
+                  <label className="text-[#86899B] font-bold">
+                    Kemasan / porsi
+                    <input
+                      type="text"
+                      value={kemasanPerPorsi}
+                      onChange={(e) => setKemasanPerPorsi(formatRupiah(parseRupiah(e.target.value)))}
+                      className="w-full bg-white text-[#181b2b] rounded-lg p-2 font-bold border border-emerald-200 mt-1 outline-none"
+                    />
+                  </label>
+                  <div className="bg-white rounded-lg p-2 border border-emerald-200">
+                    <span className="text-[#86899B] block">Gaji &amp; staff / bulan</span>
+                    <strong className="text-[#181b2b]">Rp {formatRupiah(totalGajiStafBulanan)}</strong>
                   </div>
-                  <div>
-                    <span className="text-[#86899B] block font-bold">Target Porsi/Bln</span>
+                  <label className="text-[#86899B] font-bold">
+                    Target porsi / bulan
                     <input
                       type="number"
+                      min="1"
                       value={estimasiPorsiBulanan}
                       onChange={(e) => setEstimasiPorsiBulanan(e.target.value)}
-                      className="w-full bg-white rounded-lg p-1.5 font-bold border border-emerald-200 mt-0.5 outline-none"
+                      className="w-full bg-white text-[#181b2b] rounded-lg p-2 font-bold border border-emerald-200 mt-1 outline-none"
                     />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-white rounded-xl p-2.5 border border-emerald-200">
+                    <span className="text-[9px] font-bold text-[#86899B] block">HPP + overhead / porsi</span>
+                    <strong className="text-xs font-black text-[#181b2b]">Rp {formatRupiah(totalHppRekomendasi)}</strong>
+                    <span className="text-[9px] text-slate-500 block">
+                      Modal Rp {formatRupiah(Math.round(hppDasarPerPorsi))} + biaya Rp {formatRupiah(totalOverheadPerPorsi)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormHargaJual(formatRupiah(hargaJualRekomendasi))}
+                    className="bg-white rounded-xl p-2.5 border border-[#01a684] text-left cursor-pointer"
+                  >
+                    <span className="text-[9px] font-bold text-[#86899B] block">Saran harga jual</span>
+                    <strong className="text-xs font-black text-[#01a684]">Rp {formatRupiah(hargaJualRekomendasi)}</strong>
+                    <span className="text-[9px] text-slate-500 block">Margin sasaran 55% · tekan untuk pakai</span>
+                  </button>
+                  <div className="bg-white rounded-xl p-2.5 border border-emerald-200">
+                    <span className="text-[9px] font-bold text-[#86899B] block">Target omzet / bulan</span>
+                    <strong className="text-xs font-black text-[#181b2b]">Rp {formatRupiah(targetOmzetBulanan)}</strong>
+                    <span className="text-[9px] text-slate-500 block">{formatRupiah(porsiBulananNum)} porsi × saran harga</span>
                   </div>
                 </div>
 
                 <p className="text-[9px] text-slate-600">
-                  Beban maintenance per porsi: Rp {formatRupiah(Math.round(bebanMaintenancePerPorsi))}.
-                  Total overhead per porsi termasuk gaji staf dan kemasan: Rp {formatRupiah(totalOverheadPerPorsi)}.
+                  Total beban tetap mengambil estimasi listrik, sewa, internet, maintenance, dan biaya lainnya. Per porsi: beban tetap Rp {formatRupiah(Math.round(bebanMaintenancePerPorsi))}, gaji &amp; staff Rp {formatRupiah(Math.round(gajiStafPerPorsi))}, kemasan Rp {formatRupiah(biayaKemasanNum)}.
                 </p>
 
-                <div className="grid grid-cols-3 gap-1.5">
-                  {aiPriceTiers.map((tier) => (
-                    <button
-                      key={tier.id}
-                      type="button"
-                      onClick={() => setFormHargaJual(formatRupiah(tier.price))}
-                      className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
-                        tier.recommended
-                          ? 'bg-white border-[#01a684] shadow-2xs'
-                          : 'bg-white/80 border-emerald-200/70'
-                      }`}
-                    >
-                      <span className="text-[9px] font-bold text-[#86899B] block">{tier.label}</span>
-                      <strong className="text-xs font-black text-[#01a684] block">
-                        Rp {formatRupiah(tier.price)}
-                      </strong>
-                      <span className="text-[9px] text-slate-500">{tier.marginLabel}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {aiMarketInsight && (
-                  <div className="bg-white rounded-xl p-2.5 border border-emerald-200 text-[10px] text-slate-700 space-y-1">
-                    <div className="font-bold text-[#01a684]">{aiMarketInsight.context}</div>
-                    <div className="font-bold text-[#181b2b]">
-                      Kisaran Pasar: {aiMarketInsight.pasarRange}
-                    </div>
-                    <p className="text-slate-600 leading-relaxed">{aiMarketInsight.saranStrategi}</p>
+                {marketSearchQuery && (
+                  <div className="bg-white rounded-xl p-2.5 border border-emerald-200 text-[10px] text-slate-700">
+                    Pencarian harga untuk <strong>{marketSearchQuery}</strong> dibuka di tab baru.
+                    Bandingkan menu dan lokasi yang setara; harga tidak diisi dengan perkiraan otomatis.
                   </div>
                 )}
               </div>
