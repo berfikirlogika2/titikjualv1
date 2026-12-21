@@ -41,9 +41,10 @@ const getProductInitials = (name) => {
 
 const DEFAULT_PRODUCT_CATEGORIES = ['Minuman', 'Makanan', 'Snack', 'Paket', 'Lainnya'];
 const MAX_PRODUCT_IMAGE_SIZE = 5 * 1024 * 1024;
-const isMissingImageUrlColumnError = (error) => {
+const getMissingProductColumn = (error) => {
   const message = (error?.message || '').toLowerCase();
-  return message.includes('image_url') && message.includes('schema cache');
+  if (!message.includes('schema cache')) return '';
+  return ['image_url', 'satuan'].find((column) => message.includes(column)) || '';
 };
 const PRODUCT_IMAGE_REFERENCES = [
   {
@@ -647,21 +648,23 @@ export default function OwnerProduk() {
               .eq('id', editingId)
               .eq('owner_id', currentOwnerId)
           : supabase.from('products').insert([productPayload]);
-      let saveResult = await saveProduct(payload);
-      let imageNotSaved = false;
-      if (saveResult.error) {
-        if (!isMissingImageUrlColumnError(saveResult.error)) throw saveResult.error;
-        const productWithoutImage = { ...payload };
-        delete productWithoutImage.image_url;
-        saveResult = await saveProduct(productWithoutImage);
-        if (saveResult.error) throw saveResult.error;
-        imageNotSaved = true;
+      const payloadToSave = { ...payload };
+      const omittedColumns = [];
+      let saveResult;
+      while (true) {
+        saveResult = await saveProduct(payloadToSave);
+        if (!saveResult.error) break;
+
+        const missingColumn = getMissingProductColumn(saveResult.error);
+        if (!missingColumn || !(missingColumn in payloadToSave)) throw saveResult.error;
+        delete payloadToSave[missingColumn];
+        omittedColumns.push(missingColumn);
       }
 
       const actionLabel = editingId ? 'Produk & resep berhasil diperbarui!' : 'Produk & resep baru berhasil ditambahkan!';
       alert(
-        imageNotSaved
-          ? `${actionLabel}\nGambar belum tersimpan karena kolom image_url belum tersedia. Terapkan migrasi Supabase agar gambar dapat disimpan.`
+        omittedColumns.length > 0
+          ? `${actionLabel}\nKolom ${omittedColumns.join(', ')} belum tersedia sehingga tidak tersimpan. Terapkan migrasi Supabase untuk menyimpan semua data produk.`
           : actionLabel
       );
       setIsModalOpen(false);
