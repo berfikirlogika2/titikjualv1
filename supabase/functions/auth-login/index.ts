@@ -63,6 +63,26 @@ const createMagicLinkSession = async (admin, auth, email) => {
   return verifyMagicLink(auth, tokenHash);
 };
 
+const ensureProfileAuthLink = async (admin, profile, authUserId: string) => {
+  if (profile.auth_user_id) {
+    if (profile.auth_user_id !== authUserId) {
+      throw new Error('Profil sudah tertaut ke akun autentikasi yang berbeda.');
+    }
+    return;
+  }
+
+  const { data, error } = await admin
+    .from('profiles')
+    .update({ auth_user_id: authUserId })
+    .eq('id', profile.id)
+    .select('auth_user_id')
+    .single();
+  if (error) throw error;
+  if (data?.auth_user_id !== authUserId) {
+    throw new Error('Tautan akun autentikasi pada profil gagal disimpan.');
+  }
+};
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -128,13 +148,7 @@ Deno.serve(async (request) => {
       profile.auth_user_id || (role === 'owner' ? profile.id : null);
     const existingSignIn = await auth.auth.signInWithPassword({ email, password });
     if (!existingSignIn.error && existingSignIn.data.session) {
-      if (profile.auth_user_id !== existingSignIn.data.user.id) {
-        const { error } = await admin
-          .from('profiles')
-          .update({ auth_user_id: existingSignIn.data.user.id })
-          .eq('id', profile.id);
-        if (error) throw error;
-      }
+      await ensureProfileAuthLink(admin, profile, existingSignIn.data.user.id);
       await admin.from('legacy_login_credentials').delete().eq('profile_id', profile.id);
       await resetRateLimit(admin, identifierHash);
       return jsonResponse(200, { session: existingSignIn.data.session });
@@ -175,29 +189,29 @@ Deno.serve(async (request) => {
         }
         authUserId = existingUserLink.user.id;
 
-        const { error: profileUpdateError } = await admin
-          .from('profiles')
-          .update({ auth_user_id: authUserId })
-          .eq('id', profile.id);
-        if (profileUpdateError) throw profileUpdateError;
+        await ensureProfileAuthLink(admin, profile, authUserId);
 
         const session = await verifyMagicLink(auth, existingUserLink.properties.hashed_token);
+        if (session.user.id !== authUserId) {
+          throw new Error('Sesi autentikasi tidak sesuai dengan profil yang ditautkan.');
+        }
         await resetRateLimit(admin, identifierHash);
         return jsonResponse(200, { session });
       }
       authUserId = createdUser.user.id;
 
-      const { error: profileUpdateError } = await admin
-        .from('profiles')
-        .update({ auth_user_id: authUserId })
-        .eq('id', profile.id);
-      if (profileUpdateError) {
+      try {
+        await ensureProfileAuthLink(admin, profile, authUserId);
+      } catch (error) {
         await admin.auth.admin.deleteUser(authUserId);
-        throw profileUpdateError;
+        throw error;
       }
     }
 
     const session = await createMagicLinkSession(admin, auth, email);
+    if (session.user.id !== authUserId) {
+      throw new Error('Sesi autentikasi tidak sesuai dengan profil yang ditautkan.');
+    }
     await resetRateLimit(admin, identifierHash);
     return jsonResponse(200, { session });
   } catch (error) {

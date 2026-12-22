@@ -180,7 +180,10 @@ BEGIN
       RAISE EXCEPTION 'Produk transaksi tidak ditemukan untuk toko aktif.';
     END IF;
 
-    item_payload := sale_item || jsonb_build_object('transaction_id', transaction_id);
+    item_payload := sale_item || jsonb_build_object(
+      'transaction_id', transaction_id,
+      'owner_id', actor_owner
+    );
     SELECT
       string_agg(format('%I', attribute.attname), ', ' ORDER BY attribute.attnum),
       string_agg(format('row_data.%I', attribute.attname), ', ' ORDER BY attribute.attnum)

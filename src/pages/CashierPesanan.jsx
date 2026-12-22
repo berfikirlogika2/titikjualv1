@@ -740,6 +740,7 @@ export default function CashierPesanan() {
       };
 
       const itemRows = cart.map((item) => ({
+        owner_id: ownerId,
         product_id: item.id,
         product_name: item.cartItemName || item.name,
         quantity: Number(item.qty || 1),
@@ -798,6 +799,7 @@ export default function CashierPesanan() {
         change: changeAmount,
         items: cart,
       });
+      setShowReceiptPreview(true);
       invoiceCodeRef.current = '';
       checkoutRequestIdRef.current = '';
     } catch (err) {
@@ -1285,7 +1287,10 @@ export default function CashierPesanan() {
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-3 my-auto">
             <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
-              <span className="text-xs font-bold uppercase tracking-wider text-gray-700">Preview Struk Pembayaran</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+                <CheckCircle2 size={14} className="text-[#01A684]" />
+                Pembayaran Berhasil · Cetak / Kirim Struk
+              </span>
               <button
                 type="button"
                 onClick={() => setShowReceiptPreview(false)}
