@@ -22,6 +22,7 @@ import {
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
 import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
+import { formatWIBDateTime } from '../dateTime';
 
 const formatRupiah = (val) => {
   if (val === undefined || val === null || val === '') return '';
@@ -1480,12 +1481,7 @@ export default function OwnerStaf() {
                         {t.invoice_no || `TRX-${idx + 1}`}
                       </span>
                       <span className="text-[10px] text-gray-500">
-                        {new Date(t.created_at).toLocaleDateString('id-ID', {
-                          day: '2-digit',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatWIBDateTime(t.created_at)}
                       </span>
                     </div>
                     <span className="font-bold text-[#01A684]">

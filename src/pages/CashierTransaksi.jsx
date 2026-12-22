@@ -16,6 +16,7 @@ import {
   getActiveOwnerId as resolveActiveOwnerId,
   getProfileForAuthUser,
 } from '../ownerContext';
+import { formatWIBDateTime } from '../dateTime';
 import CashierBottomNav from './CashierBottomNav';
 
 export default function CashierTransaksi() {
@@ -195,7 +196,7 @@ export default function CashierTransaksi() {
         return {
           id: tx.id || `TRX-${idx + 1}`,
           code: `TRX-${String(idx + 1).padStart(4, '0')}`,
-          date: tx.created_at ? tx.created_at.replace('T', ' ').substring(0, 16) : '-',
+          date: formatWIBDateTime(tx.created_at),
           staff: `${tx.cashier_name || profile.name} • ${(tx.payment_method || (isMasuk ? 'CASH' : 'KAS KELUAR')).toUpperCase()}`,
           amount,
           isMasuk,

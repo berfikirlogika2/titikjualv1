@@ -19,6 +19,7 @@ import {
 import { supabase } from '../supabaseClient';
 import { getActiveOwnerId } from '../ownerContext';
 import { getEnabledPaymentMethods, resolveBusinessMode } from '../businessSettings';
+import { formatWIBDateTime } from '../dateTime';
 
 const OWNER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESTAURANT_TAX_RATE = 10;
@@ -765,13 +766,7 @@ export default function CashierPesanan() {
 
       localStorage.removeItem(`cashier_cart_${ownerId}`);
 
-      const formattedDateTime = now.toLocaleString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      const formattedDateTime = formatWIBDateTime(now);
 
       setSuccessInvoice({
         invoiceCode,
@@ -782,12 +777,7 @@ export default function CashierPesanan() {
         memberName,
         staffHelper,
         shiftLabel: activeShift?.opened_at
-          ? new Date(activeShift.opened_at).toLocaleString('id-ID', {
-              day: '2-digit',
-              month: 'short',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
+          ? formatWIBDateTime(activeShift.opened_at, { includeYear: false })
           : '',
         subtotal,
         discountAmount,

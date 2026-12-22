@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Filter, Image as ImageIcon, X, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { isExpenseTransaction, isIncomeTransaction } from '../transactionUtils';
+import { formatWIBDateTime } from '../dateTime';
 
 export default function OwnerSemuaTransaksi() {
   const navigate = useNavigate();
@@ -142,7 +143,7 @@ export default function OwnerSemuaTransaksi() {
 
         return {
           id: codeDisplay,
-          date: tx.created_at ? String(tx.created_at).replace('T', ' ').substring(0, 16) : '-',
+          date: formatWIBDateTime(tx.created_at),
           type: isOut ? 'Keluar' : isIn ? 'Masuk' : String(tx.type || 'Tidak diketahui'),
           description: descText,
           productDetails: itemsSummary,

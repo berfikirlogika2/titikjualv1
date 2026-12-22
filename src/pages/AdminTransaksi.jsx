@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { getActiveOwnerId } from '../ownerContext';
+import { formatWIBDateTime } from '../dateTime';
 import AdminBottomNav from './AdminBottomNav';
 
 const isOutflowType = (typeVal) => {
@@ -348,15 +349,7 @@ export default function AdminTransaksi() {
                       )}
 
                       <span className="text-[10px] text-gray-400 block mt-0.5">
-                        {tx.created_at
-                          ? new Date(tx.created_at).toLocaleString('id-ID', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : '-'}
+                        {formatWIBDateTime(tx.created_at)}
                       </span>
                     </div>
                   </div>
