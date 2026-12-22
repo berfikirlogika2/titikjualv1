@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -189,7 +190,7 @@ export default function OwnerDashboard() {
     const { error } = await supabase.auth.signOut();
     if (error) {
       console.error('Gagal keluar dari akun owner:', error.message);
-      alert('Gagal keluar dari akun: ' + error.message);
+      notify('Gagal keluar dari akun: ' + error.message);
       return;
     }
     localStorage.clear();

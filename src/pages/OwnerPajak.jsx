@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -144,11 +145,11 @@ export default function OwnerPajak() {
 
   const handleTogglePajakStruk = (checked) => {
     if (loadError) {
-      alert('Data omzet/pajak belum berhasil dimuat. Coba muat ulang sebelum mengubah pengaturan.');
+      notify('Data omzet/pajak belum berhasil dimuat. Coba muat ulang sebelum mengubah pengaturan.');
       return;
     }
     if (checked && !memenuhiSyaratPajak) {
-      alert(
+      notify(
         `Omzet tahunan Anda belum mencapai batas minimum wajib pungut pajak daerah (Rp ${thresholdOmzetPajak.toLocaleString('id-ID')}).`
       );
       return;
@@ -162,13 +163,13 @@ export default function OwnerPajak() {
 
   const handleSaveSettings = async () => {
     if (loadError) {
-      alert('Data pengaturan pajak belum berhasil dimuat. Coba muat ulang sebelum menyimpan.');
+      notify('Data pengaturan pajak belum berhasil dimuat. Coba muat ulang sebelum menyimpan.');
       return;
     }
     try {
       const targetUuid = taxOwnerUuid || (await resolveTaxOwnerUuid());
       if (!targetUuid) {
-        alert('Pengaturan pajak di database membutuhkan sesi login akun dengan UUID valid.');
+        notify('Pengaturan pajak di database membutuhkan sesi login akun dengan UUID valid.');
         return;
       }
 
@@ -187,10 +188,10 @@ export default function OwnerPajak() {
         );
 
       if (error) throw error;
-      alert('Pengaturan pajak berhasil disimpan dan disinkronkan ke Supabase!');
+      notify('Pengaturan pajak berhasil disimpan dan disinkronkan ke Supabase!');
     } catch (err) {
       console.error('Gagal menyimpan pengaturan:', err.message);
-      alert('Terjadi kesalahan saat menyimpan pengaturan pajak.');
+      notify('Terjadi kesalahan saat menyimpan pengaturan pajak.');
     }
   };
 
@@ -442,7 +443,7 @@ export default function OwnerPajak() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => alert('Mengunduh Laporan Excel Pajak...')}
+                onClick={() => notify('Mengunduh Laporan Excel Pajak...')}
                 className="p-2.5 border border-[#E9EBED] rounded-xl flex items-center gap-2 hover:bg-slate-50 cursor-pointer text-left transition-all bg-white"
               >
                 <FileSpreadsheet size={16} className="text-emerald-600 shrink-0" />
@@ -454,7 +455,7 @@ export default function OwnerPajak() {
 
               <button
                 type="button"
-                onClick={() => alert('Mengunduh Laporan PDF Pajak...')}
+                onClick={() => notify('Mengunduh Laporan PDF Pajak...')}
                 className="p-2.5 border border-[#E9EBED] rounded-xl flex items-center gap-2 hover:bg-slate-50 cursor-pointer text-left transition-all bg-white"
               >
                 <FileText size={16} className="text-red-500 shrink-0" />

@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -157,7 +158,7 @@ export default function OwnerDiskon() {
   const handleSaveDiscount = async (e) => {
     e.preventDefault();
     if (!formNama.trim()) {
-      alert('Nama promo/diskon wajib diisi!');
+      notify('Nama promo/diskon wajib diisi!');
       return;
     }
 
@@ -188,31 +189,31 @@ export default function OwnerDiskon() {
           .eq('id', editingId)
           .eq('owner_id', ownerId);
         if (error) throw error;
-        alert('Voucher diskon berhasil diperbarui!');
+        notify('Voucher diskon berhasil diperbarui!');
       } else {
         const { error } = await supabase.from('discounts').insert([payload]);
         if (error) throw error;
-        alert('Voucher diskon baru berhasil ditambahkan!');
+        notify('Voucher diskon baru berhasil ditambahkan!');
       }
 
       setIsModalOpen(false);
       await fetchDiscounts();
     } catch (err) {
-      alert('Gagal menyimpan diskon: ' + err.message);
+      notify('Gagal menyimpan diskon: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteDiscount = async (id) => {
-    if (!window.confirm('Hapus voucher diskon ini?')) return;
+    if (!(await confirmDialog('Hapus voucher diskon ini?'))) return;
     try {
       const ownerId = await getActiveOwnerId();
       const { error } = await supabase.from('discounts').delete().eq('id', id).eq('owner_id', ownerId);
       if (error) throw error;
       setDiscounts((prev) => prev.filter((d) => d.id !== id));
     } catch (err) {
-      alert('Gagal menghapus diskon: ' + err.message);
+      notify('Gagal menghapus diskon: ' + err.message);
     }
   };
 

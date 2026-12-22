@@ -1,3 +1,4 @@
+import { getEdgeFunctionErrorMessage, notify } from '../notifications';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -7,21 +8,6 @@ import {
   hasActivePaidSubscription,
   isTrialExpired,
 } from '../subscriptionAccess';
-
-const getFunctionResponseError = async (error) => {
-  const response = error?.context;
-  if (!response || typeof response.clone !== 'function') return null;
-
-  try {
-    const body = await response.clone().json();
-    if (typeof body?.error === 'string' && body.error.trim()) return body.error;
-    if (typeof body?.message === 'string' && body.message.trim()) return body.message;
-  } catch {
-    return null;
-  }
-
-  return null;
-};
 
 function LoginForm() {
   const navigate = useNavigate();
@@ -36,7 +22,7 @@ function LoginForm() {
       body: { identifier, password: plainPassword },
     });
     if (error) {
-      const responseError = await getFunctionResponseError(error);
+      const responseError = await getEdgeFunctionErrorMessage(error);
       if (responseError) throw new Error(responseError);
       if (authError) throw authError;
       throw error;
@@ -61,7 +47,7 @@ function LoginForm() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!username.trim() || !password) {
-      alert('Mohon masukkan username dan password!');
+      notify('Mohon masukkan username dan password!');
       return;
     }
 
@@ -137,16 +123,16 @@ function LoginForm() {
           if (!['monthly', 'yearly'].includes(localStorage.getItem('billingCycle'))) {
             localStorage.setItem('billingCycle', 'monthly');
           }
-          alert('Masa uji coba telah berakhir. Silakan lanjutkan pembayaran untuk mengakses dashboard.');
+          notify('Masa uji coba telah berakhir. Silakan lanjutkan pembayaran untuk mengakses dashboard.');
           navigate('/register-payment');
           return;
         }
         if (data.subscription_plan === 'free_trial') {
-          alert('Permintaan uji coba Anda menunggu konfirmasi aktivasi dari server.');
+          notify('Permintaan uji coba Anda menunggu konfirmasi aktivasi dari server.');
           navigate('/register-success');
           return;
         }
-        alert('Akun Anda belum memiliki langganan aktif. Silakan selesaikan pembayaran terlebih dahulu.');
+        notify('Akun Anda belum memiliki langganan aktif. Silakan selesaikan pembayaran terlebih dahulu.');
         navigate('/register-payment');
         return;
       }
@@ -160,7 +146,7 @@ function LoginForm() {
       }
     } catch (err) {
       console.error('Gagal login:', err.message);
-      alert(err.message);
+      notify(err.message);
     } finally {
       setIsLoading(false);
     }
@@ -236,7 +222,7 @@ function LoginForm() {
                 href="#lupa-sandi"
                 onClick={(e) => {
                   e.preventDefault();
-                  alert('Silakan hubungi administrator atau owner toko untuk pemulihan kata sandi.');
+                  notify('Silakan hubungi administrator atau owner toko untuk pemulihan kata sandi.');
                 }}
               >
                 Lupa Kata Sandi?
@@ -302,7 +288,7 @@ function LoginForm() {
           <button
             className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer"
             type="button"
-            onClick={() => alert('Fitur Google SSO akan segera hadir.')}
+            onClick={() => notify('Fitur Google SSO akan segera hadir.')}
           >
             <svg className="w-4 h-4" viewBox="0 0 24 24">
               <path
@@ -328,7 +314,7 @@ function LoginForm() {
           <button
             className="flex items-center justify-center gap-2 py-2.5 px-3 border border-slate-200 hover:border-slate-300 rounded-xl bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-all active:scale-[0.98] cursor-pointer"
             type="button"
-            onClick={() => alert('Fitur Apple ID SSO akan segera hadir.')}
+            onClick={() => notify('Fitur Apple ID SSO akan segera hadir.')}
           >
             <svg className="w-4 h-4 fill-slate-900" viewBox="0 0 24 24">
               <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.85c.62-.75 1.04-1.8 0.93-2.85-.9.04-1.99.6-2.63 1.35-.57.65-1.07 1.72-.94 2.74 1.01.08 2.02-.49 2.64-1.24z"></path>

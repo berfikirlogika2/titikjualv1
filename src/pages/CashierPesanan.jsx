@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -548,19 +549,19 @@ export default function CashierPesanan() {
 
   const handleConfirmPayment = async () => {
     if (!taxConfigReady) {
-      alert(taxConfigError || 'Pengaturan pajak toko sedang dimuat. Silakan coba lagi.');
+      notify(taxConfigError || 'Pengaturan pajak toko sedang dimuat. Silakan coba lagi.');
       return;
     }
     if (!ownerId) {
-      alert('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+      notify('Identitas toko tidak ditemukan. Silakan masuk kembali.');
       return;
     }
     if (cart.length === 0) {
-      alert('Keranjang pesanan kosong!');
+      notify('Keranjang pesanan kosong!');
       return;
     }
     if (paymentMethod === 'Cash' && numericCash > 0 && numericCash < grandTotal) {
-      alert('Uang tunai yang diterima kurang dari total tagihan!');
+      notify('Uang tunai yang diterima kurang dari total tagihan!');
       return;
     }
 
@@ -690,7 +691,7 @@ export default function CashierPesanan() {
       const detail = savedTransactionId
         ? `Transaksi ${savedTransactionId} sudah tercatat, tetapi detail item atau stok mungkin belum lengkap. Jangan ulangi transaksi; minta rekonsiliasi sebelum mencoba lagi.`
         : `Gagal menyimpan transaksi: ${err.message}`;
-      alert(detail);
+      notify(detail);
     } finally {
       setProcessing(false);
     }
@@ -727,12 +728,12 @@ export default function CashierPesanan() {
 
       const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://web.whatsapp.com/';
       window.open(waUrl, '_blank', 'noopener,noreferrer');
-      alert(
+      notify(
         `Gambar struk "Struk-${successInvoice.invoiceCode}.png" telah diunduh! Silakan tempel/kirim gambar tersebut di jendela WhatsApp yang terbuka.`
       );
     } catch (err) {
       if (err.name !== 'AbortError') {
-        alert('Gagal memproses gambar struk: ' + err.message);
+        notify('Gagal memproses gambar struk: ' + err.message);
       }
     } finally {
       setSendingImage(false);
@@ -750,7 +751,7 @@ export default function CashierPesanan() {
       link.click();
       document.body.removeChild(link);
     } catch (err) {
-      alert('Gagal mengunduh gambar struk: ' + err.message);
+      notify('Gagal mengunduh gambar struk: ' + err.message);
     }
   };
 

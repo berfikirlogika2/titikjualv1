@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -5,6 +6,7 @@ import {
   Plus,
   Search,
   Package,
+  Image as ImageIcon,
   Trash2,
   Settings2,
   X,
@@ -13,18 +15,80 @@ import { supabase } from '../supabaseClient';
 import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
-const formatRupiah = (val) => {
-  if (val === undefined || val === null || val === '') return '';
-  const digits = String(val).replace(/\D/g, '');
-  if (!digits) return '';
-  return Number(digits).toLocaleString('id-ID');
+const createSku = () => `SKU-${Math.floor(100 + Math.random() * 900)}`;
+const MAX_PRODUCT_IMAGE_SIZE = 5 * 1024 * 1024;
+const PRODUCT_COLUMNS = [
+  'id',
+  'owner_id',
+  'nama',
+  'kategori',
+  'sku',
+  'tipe_stok',
+  'stok_manual',
+  'satuan',
+  'stok_min',
+  'resep',
+  'image_url',
+  'created_at',
+];
+
+const getMissingProductColumn = (error, candidates) => {
+  const message = (error?.message || '').toLowerCase();
+  if (!message.includes('schema cache') && !message.includes('column')) return '';
+  return candidates.find((column) => message.includes(column)) || '';
 };
 
-const parseRupiah = (str) => {
-  if (!str) return 0;
-  const digits = String(str).replace(/\D/g, '');
-  return digits ? parseInt(digits, 10) : 0;
+const getCompatibleUnits = (warehouseUnit) => {
+  const unit = String(warehouseUnit || '').toLowerCase();
+  if (unit === 'kg' || unit === 'gram') return ['Gram', 'kg'];
+  if (unit === 'liter' || unit === 'ml') return ['ml', 'Liter'];
+  return [warehouseUnit || 'Pcs'];
 };
+
+const parseRecipe = (recipe) => {
+  if (Array.isArray(recipe)) return recipe;
+  if (typeof recipe !== 'string') return [];
+  try {
+    const parsed = JSON.parse(recipe);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const compressImageFromDevice = (file, maxDimension = 800, quality = 0.72) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('Gagal memuat file gambar.'));
+      image.onload = () => {
+        let { width, height } = image;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const context = canvas.getContext('2d');
+        if (!context) {
+          reject(new Error('Browser tidak dapat memproses gambar.'));
+          return;
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      image.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 
 export default function AdminProduk() {
   const navigate = useNavigate();
@@ -39,10 +103,14 @@ export default function AdminProduk() {
 
   const [formNama, setFormNama] = useState('');
   const [formKategori, setFormKategori] = useState('Minuman');
-  const [formHargaJual, setFormHargaJual] = useState('');
+  const [formSku, setFormSku] = useState('');
+  const [formImageUrl, setFormImageUrl] = useState('');
   const [formTipeStok, setFormTipeStok] = useState('bahan');
   const [formStokManual, setFormStokManual] = useState('0');
+  const [formSatuan, setFormSatuan] = useState('Pcs');
+  const [formStokMin, setFormStokMin] = useState('5');
   const [formResep, setFormResep] = useState([]);
+  const [isCompressingImage, setIsCompressingImage] = useState(false);
 
   const getActiveOwnerId = useCallback(async () => {
     return resolveActiveOwnerId('admin');
@@ -52,19 +120,45 @@ export default function AdminProduk() {
     setLoading(true);
     try {
       const ownerId = await getActiveOwnerId();
-      const [{ data: prodData }, { data: ingData }] = await Promise.all([
-        supabase
+      let productColumns = [...PRODUCT_COLUMNS];
+      let productResult;
+      while (true) {
+        productResult = await supabase
           .from('products')
-          .select('*')
-          .eq('owner_id', ownerId)
-          .order('created_at', { ascending: false }),
-        supabase.from('ingredients').select('*').eq('owner_id', ownerId),
-      ]);
+          .select(productColumns.join(','))
+          .eq('owner_id', ownerId);
+        if (productColumns.includes('created_at')) {
+          productResult = await productResult.order('created_at', { ascending: false });
+        }
+        if (!productResult.error) break;
+        const missingColumn = getMissingProductColumn(productResult.error, productColumns);
+        if (!missingColumn || missingColumn === 'id' || missingColumn === 'owner_id') {
+          throw productResult.error;
+        }
+        productColumns = productColumns.filter((column) => column !== missingColumn);
+      }
 
-      setProducts(prodData || []);
-      setIngredients(ingData || []);
+      let ingredientColumns = ['id', 'owner_id', 'nama', 'stok', 'satuan'];
+      let ingredientResult;
+      while (true) {
+        ingredientResult = await supabase
+          .from('ingredients')
+          .select(ingredientColumns.join(','))
+          .eq('owner_id', ownerId);
+        if (!ingredientResult.error) break;
+        const missingColumn = getMissingProductColumn(ingredientResult.error, ingredientColumns);
+        if (!missingColumn || ['id', 'owner_id', 'nama'].includes(missingColumn)) {
+          throw ingredientResult.error;
+        }
+        ingredientColumns = ingredientColumns.filter((column) => column !== missingColumn);
+      }
+
+      setProducts(productResult.data || []);
+      setIngredients(ingredientResult.data || []);
     } catch (err) {
       console.error('Gagal memuat produk:', err.message);
+      notify(`Gagal memuat katalog produk: ${err.message}`);
+      notify(`Gagal memuat katalog produk: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -80,9 +174,12 @@ export default function AdminProduk() {
     setEditingProd(null);
     setFormNama('');
     setFormKategori('Minuman');
-    setFormHargaJual('');
+    setFormSku(createSku());
+    setFormImageUrl('');
     setFormTipeStok('bahan');
     setFormStokManual('0');
+    setFormSatuan('Pcs');
+    setFormStokMin('5');
     setFormResep([]);
     setIsModalOpen(true);
   };
@@ -91,80 +188,175 @@ export default function AdminProduk() {
     setEditingProd(prod);
     setFormNama(prod.nama || prod.name || '');
     setFormKategori(prod.kategori || prod.category || 'Minuman');
-    setFormHargaJual(formatRupiah(prod.harga_jual ?? prod.price ?? 0));
+    setFormSku(prod.sku || createSku());
+    setFormImageUrl(prod.image_url || '');
     setFormTipeStok(prod.tipe_stok || 'manual');
     setFormStokManual(String(prod.stok_manual ?? prod.stok ?? 0));
+    setFormSatuan(prod.satuan || 'Pcs');
+    setFormStokMin(String(prod.stok_min ?? 5));
 
-    let parsedResep = prod.resep || [];
-    if (typeof parsedResep === 'string') {
-      try {
-        parsedResep = JSON.parse(parsedResep);
-      } catch {
-        parsedResep = [];
-      }
-    }
-    setFormResep(Array.isArray(parsedResep) ? parsedResep : []);
+    const parsedResep = parseRecipe(prod.resep);
+    setFormResep(
+      Array.isArray(parsedResep)
+        ? parsedResep.map((row) => {
+            const ingredient = ingredients.find((item) => String(item.id) === String(row.bahanId));
+            return {
+              ...row,
+              bahanId: String(row.bahanId || ''),
+              namaBahan: row.namaBahan || ingredient?.nama || '',
+              qty: String(row.qty ?? ''),
+              satuan: row.satuan || getCompatibleUnits(ingredient?.satuan)[0],
+            };
+          })
+        : [],
+    );
     setIsModalOpen(true);
   };
 
   const handleAddRecipeRow = () => {
     const firstIng = ingredients[0];
+    if (!firstIng) {
+      notify('Belum ada bahan baku. Tambahkan bahan melalui menu Gudang terlebih dahulu.');
+      return;
+    }
     setFormResep((prev) => [
       ...prev,
       {
         bahanId: firstIng ? String(firstIng.id) : '',
-        qty: 10,
-        satuan: firstIng?.satuan === 'kg' ? 'gram' : firstIng?.satuan || 'gram',
+        namaBahan: firstIng?.nama || '',
+        qty: '',
+        satuan: getCompatibleUnits(firstIng?.satuan)[0],
       },
     ]);
+  };
+
+  const handleChangeRecipeIngredient = (index, ingredientId) => {
+    const ingredient = ingredients.find((item) => String(item.id) === String(ingredientId));
+    if (!ingredient) return;
+    setFormResep((current) =>
+      current.map((row, rowIndex) =>
+        rowIndex === index
+          ? {
+              ...row,
+              bahanId: String(ingredient.id),
+              namaBahan: ingredient.nama,
+              satuan: getCompatibleUnits(ingredient.satuan)[0],
+            }
+          : row,
+      ),
+    );
+  };
+
+  const handlePickProductImage = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      notify('Pilih file gambar yang valid.');
+      return;
+    }
+    if (file.size > MAX_PRODUCT_IMAGE_SIZE) {
+      notify('Ukuran gambar maksimal 5 MB.');
+      return;
+    }
+    setIsCompressingImage(true);
+    try {
+      setFormImageUrl(await compressImageFromDevice(file));
+    } catch (error) {
+      notify(`Gagal memproses gambar: ${error.message}`);
+    } finally {
+      setIsCompressingImage(false);
+    }
   };
 
   const handleSaveProduct = async (e) => {
     e.preventDefault();
     if (!formNama.trim()) {
-      alert('Nama produk wajib diisi!');
+      notify('Nama produk wajib diisi!');
+      return;
+    }
+    if (formTipeStok === 'bahan') {
+      if (!formResep.length || formResep.some((row) => !row.bahanId || !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0)) {
+        notify('Tambahkan minimal satu bahan resep dengan takaran lebih dari 0.');
+        return;
+      }
+    }
+    if (
+      !Number.isFinite(Number(formStokMin)) ||
+      Number(formStokMin) < 0 ||
+      (formTipeStok === 'manual' &&
+        (!Number.isFinite(Number(formStokManual)) || Number(formStokManual) < 0))
+    ) {
+      notify('Stok dan batas minimum harus berupa angka nol atau lebih.');
       return;
     }
 
     setIsSaving(true);
     try {
       const ownerId = await getActiveOwnerId();
-      // Admin mengatur menu, harga jual & takaran resep tanpa menyentuh nilai HPP rahasia Owner
       const payload = {
-        owner_id: ownerId,
         nama: formNama.trim(),
-        kategori: formKategori,
-        harga_jual: parseRupiah(formHargaJual),
+        kategori: formKategori.trim() || 'Lainnya',
+        sku: formSku.trim() || createSku(),
         tipe_stok: formTipeStok,
         stok_manual: formTipeStok === 'manual' ? parseInt(formStokManual, 10) || 0 : 0,
-        resep: formTipeStok === 'bahan' ? formResep : [],
+        satuan: formSatuan.trim() || 'Pcs',
+        stok_min: Number(formStokMin) || 0,
+        resep:
+          formTipeStok === 'bahan'
+            ? formResep.map((row) => ({
+                bahanId: row.bahanId,
+                namaBahan: row.namaBahan,
+                qty: Number(row.qty),
+                satuan: row.satuan,
+              }))
+            : [],
+        image_url: formImageUrl || null,
       };
 
       if (editingProd) {
-        const { error } = await supabase
-          .from('products')
-          .update(payload)
-          .eq('id', editingProd.id)
-          .eq('owner_id', ownerId);
-        if (error) throw error;
-        alert('Produk berhasil diperbarui!');
+        const payloadToSave = { ...payload };
+        let result;
+        while (true) {
+          result = await supabase
+            .from('products')
+            .update(payloadToSave)
+            .eq('id', editingProd.id)
+            .eq('owner_id', ownerId);
+          if (!result.error) break;
+          const missingColumn = getMissingProductColumn(result.error, Object.keys(payloadToSave));
+          if (!missingColumn || !['image_url', 'satuan', 'sku', 'stok_min'].includes(missingColumn)) {
+            throw result.error;
+          }
+          delete payloadToSave[missingColumn];
+        }
+        notify('Produk berhasil diperbarui!');
       } else {
-        const { error } = await supabase.from('products').insert([payload]);
-        if (error) throw error;
-        alert('Produk baru berhasil ditambahkan!');
+        const payloadToSave = { ...payload, owner_id: ownerId };
+        let result;
+        while (true) {
+          result = await supabase.from('products').insert([payloadToSave]);
+          if (!result.error) break;
+          const missingColumn = getMissingProductColumn(result.error, Object.keys(payloadToSave));
+          if (!missingColumn || !['image_url', 'satuan', 'sku', 'stok_min'].includes(missingColumn)) {
+            throw result.error;
+          }
+          delete payloadToSave[missingColumn];
+        }
+        notify('Produk baru berhasil ditambahkan!');
       }
 
       setIsModalOpen(false);
       await fetchData();
     } catch (err) {
-      alert('Gagal menyimpan produk: ' + err.message);
+      notify('Gagal menyimpan produk: ' + err.message);
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleDeleteProduct = async (id) => {
-    if (!window.confirm('Hapus produk ini dari katalog?')) return;
+    if (!(await confirmDialog('Hapus produk ini dari katalog?'))) return;
     try {
       const ownerId = await getActiveOwnerId();
       const { error } = await supabase
@@ -175,7 +367,7 @@ export default function AdminProduk() {
       if (error) throw error;
       setProducts((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {
-      alert('Gagal menghapus produk: ' + err.message);
+      notify('Gagal menghapus produk: ' + err.message);
     }
   };
 
@@ -214,7 +406,7 @@ export default function AdminProduk() {
           </span>
           <h2 className="text-base lg:text-xl font-black">Daftar Menu &amp; Komposisi Bahan</h2>
           <p className="text-xs text-slate-300">
-            Kelola daftar menu, harga jual kasir, stok manual, dan komposisi takaran bahan baku.
+            Kelola identitas menu, stok, gambar produk, dan komposisi takaran bahan baku.
           </p>
         </div>
 
@@ -250,7 +442,6 @@ export default function AdminProduk() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {filteredProducts.map((prod) => {
               const name = prod.nama || prod.name || 'Produk';
-              const price = Number(prod.harga_jual ?? prod.price ?? 0);
               const isManual = (prod.tipe_stok || 'manual') === 'manual';
 
               return (
@@ -265,6 +456,7 @@ export default function AdminProduk() {
                           {prod.kategori || 'Menu'}
                         </span>
                         <h3 className="text-sm font-bold text-[#181b2b]">{name}</h3>
+                        <span className="text-[10px] text-slate-500">{prod.sku || 'SKU belum diatur'}</span>
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -286,16 +478,21 @@ export default function AdminProduk() {
                     </div>
 
                     <div className="mt-3 flex items-center justify-between text-xs bg-gray-50 rounded-xl p-2.5">
-                      <div>
-                        <span className="text-[10px] text-gray-500 block">Harga Jual</span>
-                        <strong className="text-sm font-black text-[#01A684]">
-                          Rp {formatRupiah(price) || '0'}
-                        </strong>
-                      </div>
+                      {prod.image_url ? (
+                        <img src={prod.image_url} alt={name} className="h-10 w-10 rounded-lg object-cover" />
+                      ) : (
+                        <span className="text-[10px] text-gray-500">
+                          {isManual
+                            ? `Stok min. ${prod.stok_min ?? 5} ${prod.satuan || 'Pcs'}`
+                            : `${parseRecipe(prod.resep).length} bahan resep`}
+                        </span>
+                      )}
                       <div className="text-right">
                         <span className="text-[10px] text-gray-500 block">Sistem Stok</span>
                         <strong className="text-xs text-gray-800">
-                          {isManual ? `Manual (${prod.stok_manual ?? 0} pcs)` : 'Potong Bahan Baku'}
+                          {isManual
+                            ? `Manual (${prod.stok_manual ?? 0} ${prod.satuan || 'Pcs'})`
+                            : 'Potong Bahan Baku'}
                         </strong>
                       </div>
                     </div>
@@ -309,10 +506,10 @@ export default function AdminProduk() {
 
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-4 my-auto">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-5 shadow-2xl space-y-4 my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-gray-100 pb-3">
               <h3 className="text-sm font-bold text-[#181b2b]">
-                {editingProd ? 'Edit Produk' : 'Tambah Produk Baru'}
+                {editingProd ? 'Edit Menu & Resep' : 'Tambah Menu & Resep Baru'}
               </h3>
               <button
                 type="button"
@@ -347,18 +544,49 @@ export default function AdminProduk() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Harga Jual (Rp)
-                  </label>
+                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">Kode SKU</label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={formHargaJual}
-                    onChange={(e) => setFormHargaJual(formatRupiah(e.target.value))}
-                    placeholder="18.000"
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-bold outline-none"
-                    required
+                    value={formSku}
+                    onChange={(e) => setFormSku(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-mono font-bold outline-none"
                   />
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-gray-200 bg-gray-50 p-3">
+                <label className="mb-2 flex items-center gap-2 text-[10px] font-bold uppercase text-gray-600">
+                  <ImageIcon size={14} /> Gambar Produk
+                </label>
+                <div className="flex items-center gap-3">
+                  {formImageUrl ? (
+                    <img src={formImageUrl} alt="Pratinjau produk" className="h-14 w-14 rounded-xl object-cover" />
+                  ) : (
+                    <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-white text-slate-400">
+                      <ImageIcon size={20} />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePickProductImage}
+                      disabled={isCompressingImage}
+                      className="block w-full text-[10px] text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-emerald-100 file:px-3 file:py-2 file:font-semibold file:text-emerald-800"
+                    />
+                    <span className="mt-1 block text-[10px] text-slate-500">
+                      {isCompressingImage ? 'Mengompresi gambar...' : 'JPG, PNG, atau WEBP · Maks. 5 MB'}
+                    </span>
+                  </div>
+                  {formImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFormImageUrl('')}
+                      className="rounded-lg border-0 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-600"
+                    >
+                      Hapus
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -375,23 +603,42 @@ export default function AdminProduk() {
               </div>
 
               {formTipeStok === 'manual' ? (
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-gray-500 mb-1">
-                    Jumlah Stok Tersedia
+                <div className="grid grid-cols-3 gap-2 rounded-2xl border border-gray-200 bg-gray-50 p-3">
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    Stok Awal
+                    <input
+                      type="number"
+                      min="0"
+                      value={formStokManual}
+                      onChange={(e) => setFormStokManual(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-gray-200 bg-white p-2 font-bold outline-none"
+                    />
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formStokManual}
-                    onChange={(e) => setFormStokManual(e.target.value)}
-                    className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 font-bold outline-none"
-                  />
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    Satuan
+                    <input
+                      type="text"
+                      value={formSatuan}
+                      onChange={(e) => setFormSatuan(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-gray-200 bg-white p-2 font-bold outline-none"
+                    />
+                  </label>
+                  <label className="text-[10px] font-bold uppercase text-gray-500">
+                    Stok Min.
+                    <input
+                      type="number"
+                      min="0"
+                      value={formStokMin}
+                      onChange={(e) => setFormStokMin(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-gray-200 bg-white p-2 font-bold outline-none"
+                    />
+                  </label>
                 </div>
               ) : (
                 <div className="bg-gray-50 rounded-2xl p-3 border border-gray-200 space-y-2">
                   <div className="flex justify-between items-center">
                     <span className="text-[10px] font-bold uppercase text-gray-600">
-                      Takaran Bahan Baku (Tanpa Info HPP)
+                      Komposisi Resep Bahan
                     </span>
                     <button
                       type="button"
@@ -402,60 +649,68 @@ export default function AdminProduk() {
                     </button>
                   </div>
 
-                  {formResep.map((row, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                      <select
-                        value={row.bahanId}
-                        onChange={(e) => {
-                          const updated = [...formResep];
-                          updated[idx].bahanId = e.target.value;
-                          setFormResep(updated);
-                        }}
-                        className="col-span-6 bg-white border border-gray-200 rounded-lg p-2 text-[11px] font-semibold"
-                      >
-                        <option value="">-- Pilih Bahan --</option>
-                        {ingredients.map((ing) => (
-                          <option key={ing.id} value={ing.id}>
-                            {ing.nama}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={row.qty}
-                        onChange={(e) => {
-                          const updated = [...formResep];
-                          updated[idx].qty = e.target.value;
-                          setFormResep(updated);
-                        }}
-                        className="col-span-3 bg-white border border-gray-200 rounded-lg p-2 text-[11px] font-bold"
-                      />
-
-                      <select
-                        value={row.satuan}
-                        onChange={(e) => {
-                          const updated = [...formResep];
-                          updated[idx].satuan = e.target.value;
-                          setFormResep(updated);
-                        }}
-                        className="col-span-2 bg-white border border-gray-200 rounded-lg p-2 text-[10px]"
-                      >
-                        <option value="gram">gr</option>
-                        <option value="ml">ml</option>
-                        <option value="pcs">pcs</option>
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => setFormResep((prev) => prev.filter((_, i) => i !== idx))}
-                        className="col-span-1 text-rose-500 bg-transparent border-0 cursor-pointer font-bold"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
+                  {formResep.map((row, idx) => {
+                    const ingredient = ingredients.find((item) => String(item.id) === String(row.bahanId));
+                    const units = getCompatibleUnits(ingredient?.satuan);
+                    return (
+                      <div key={idx} className="rounded-xl border border-gray-200 bg-white p-2.5">
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={row.bahanId}
+                            onChange={(e) => handleChangeRecipeIngredient(idx, e.target.value)}
+                            className="flex-1 rounded-lg bg-gray-50 p-2 text-[11px] font-semibold"
+                            required
+                          >
+                            <option value="">-- Pilih Bahan --</option>
+                            {ingredients.map((ing) => (
+                              <option key={ing.id} value={ing.id}>
+                                {ing.nama} ({ing.stok ?? 0} {ing.satuan || ''})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => setFormResep((current) => current.filter((_, i) => i !== idx))}
+                            className="rounded-lg bg-rose-50 p-2 text-rose-500"
+                            aria-label="Hapus bahan resep"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <div className="mt-2 flex gap-2">
+                          <input
+                            type="number"
+                            min="0.001"
+                            step="any"
+                            value={row.qty}
+                            onChange={(e) =>
+                              setFormResep((current) =>
+                                current.map((item, i) => (i === idx ? { ...item, qty: e.target.value } : item)),
+                              )
+                            }
+                            placeholder="Takaran"
+                            className="w-28 rounded-lg bg-gray-50 p-2 text-[11px] font-bold"
+                            required
+                          />
+                          <select
+                            value={row.satuan}
+                            onChange={(e) =>
+                              setFormResep((current) =>
+                                current.map((item, i) => (i === idx ? { ...item, satuan: e.target.value } : item)),
+                              )
+                            }
+                            className="rounded-lg bg-gray-50 p-2 text-[11px] font-semibold"
+                          >
+                            {units.map((unit) => (
+                              <option key={unit} value={unit}>
+                                {unit}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

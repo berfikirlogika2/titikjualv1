@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Save, User } from 'lucide-react';
@@ -117,11 +118,11 @@ export default function OwnerStafDetail() {
 
       if (error) throw error;
 
-      alert('Perubahan data staf dan skema komisi berhasil disimpan!');
+      notify('Perubahan data staf dan skema komisi berhasil disimpan!');
       navigate('/owner/staf');
     } catch (err) {
       console.error('Gagal memperbarui data:', err.message);
-      alert('Gagal menyimpan perubahan ke database: ' + err.message);
+      notify('Gagal menyimpan perubahan ke database: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }

@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -536,7 +537,7 @@ export default function OwnerLaporan() {
     setIsDownloading(true);
     setTimeout(() => {
       setIsDownloading(false);
-      alert(
+      notify(
         `Laporan detail (Omzet, HPP Produk Terjual, Komisi Dibayarkan, Laba Bersih, Aset) berhasil diunduh dalam format ${downloadFormat.toUpperCase()}!`
       );
     }, 1000);

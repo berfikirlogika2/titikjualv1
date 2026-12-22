@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -205,7 +206,7 @@ export default function CashierTransaksi() {
     e.preventDefault();
     const openingBal = parseRupiahNumber(modalInput);
     if (isNaN(openingBal) || openingBal < 0) {
-      alert('Masukkan nominal modal awal yang valid!');
+      notify('Masukkan nominal modal awal yang valid!');
       return;
     }
 
@@ -225,9 +226,9 @@ export default function CashierTransaksi() {
       setCurrentShift(data);
       setShowShiftModal(false);
       setModalInput('');
-      alert('Shift berhasil dibuka! Laci kasir siap digunakan.');
+      notify('Shift berhasil dibuka! Laci kasir siap digunakan.');
     } catch (err) {
-      alert('Gagal membuka shift: ' + err.message);
+      notify('Gagal membuka shift: ' + err.message);
     }
   };
 
@@ -235,7 +236,7 @@ export default function CashierTransaksi() {
     e.preventDefault();
     const physicalCash = parseRupiahNumber(closingInput);
     if (isNaN(physicalCash) || physicalCash < 0) {
-      alert('Masukkan jumlah uang fisik di laci dengan benar!');
+      notify('Masukkan jumlah uang fisik di laci dengan benar!');
       return;
     }
 
@@ -264,7 +265,7 @@ export default function CashierTransaksi() {
 
       if (error) throw error;
 
-      alert(
+      notify(
         `Shift ditutup!\nUang Tunai Seharusnya: Rp ${expected.toLocaleString('id-ID')}\nUang Fisik: Rp ${physicalCash.toLocaleString('id-ID')}\nSelisih: Rp ${difference.toLocaleString('id-ID')}`
       );
 
@@ -272,7 +273,7 @@ export default function CashierTransaksi() {
       setShowShiftModal(false);
       setClosingInput('');
     } catch (err) {
-      alert('Gagal menutup shift: ' + err.message);
+      notify('Gagal menutup shift: ' + err.message);
     }
   };
 
@@ -324,7 +325,7 @@ export default function CashierTransaksi() {
     e.preventDefault();
     const amountVal = parseRupiahNumber(expenseAmount);
     if (amountVal <= 0 || !expenseDesc.trim()) {
-      alert('Mohon isi nominal dan keterangan pengeluaran dengan benar.');
+      notify('Mohon isi nominal dan keterangan pengeluaran dengan benar.');
       return;
     }
 
@@ -357,14 +358,14 @@ export default function CashierTransaksi() {
 
       if (insertError) throw insertError;
 
-      alert('Pengeluaran dadakan berhasil dicatat!');
+      notify('Pengeluaran dadakan berhasil dicatat!');
       setShowExpenseModal(false);
       setExpenseAmount('');
       setExpenseDesc('');
       setExpenseFile(null);
       await fetchTransactions();
     } catch (err) {
-      alert('Gagal mencatat pengeluaran: ' + err.message);
+      notify('Gagal mencatat pengeluaran: ' + err.message);
     } finally {
       setSubmittingExpense(false);
     }

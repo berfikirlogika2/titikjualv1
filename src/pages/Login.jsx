@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useNavigate } from 'react-router-dom';
 
 function Login() {
@@ -83,7 +84,7 @@ function Login() {
               href="#bantuan"
               onClick={(e) => {
                 e.preventDefault();
-                alert('Silakan hubungi administrator untuk bantuan pemulihan.');
+                notify('Silakan hubungi administrator untuk bantuan pemulihan.');
               }}
             >
               Butuh bantuan atau lupa kata sandi?

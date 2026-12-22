@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -51,7 +52,7 @@ export default function OwnerBottomNav() {
     const { error } = await supabase.auth.signOut();
     if (error) {
       console.error('Gagal keluar dari akun owner:', error.message);
-      alert('Gagal keluar dari akun: ' + error.message);
+      notify('Gagal keluar dari akun: ' + error.message);
       return;
     }
     localStorage.clear();

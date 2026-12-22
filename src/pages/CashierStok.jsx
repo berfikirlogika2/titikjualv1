@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, RefreshCw, X } from 'lucide-react';
@@ -169,7 +170,7 @@ export default function CashierStok() {
     e.preventDefault();
     const qty = parseFloat(addProdQty);
     if (!selectedProdId || isNaN(qty) || qty <= 0) {
-      alert('Pilih produk stok manual dan masukkan jumlah yang valid!');
+      notify('Pilih produk stok manual dan masukkan jumlah yang valid!');
       return;
     }
 
@@ -187,13 +188,13 @@ export default function CashierStok() {
 
       if (error) throw error;
 
-      alert(`Stok "${target.name}" berhasil ditambah menjadi ${updatedStock} ${target.unit}!`);
+      notify(`Stok "${target.name}" berhasil ditambah menjadi ${updatedStock} ${target.unit}!`);
       setShowAddProductModal(false);
       setSelectedProdId('');
       setAddProdQty('');
       fetchInventory();
     } catch (err) {
-      alert('Gagal menambah stok produk: ' + err.message);
+      notify('Gagal menambah stok produk: ' + err.message);
     }
   };
 
@@ -201,7 +202,7 @@ export default function CashierStok() {
     e.preventDefault();
     const qty = parseFloat(addIngQty);
     if (!selectedIngId || isNaN(qty) || qty <= 0) {
-      alert('Pilih bahan baku dan masukkan jumlah yang valid!');
+      notify('Pilih bahan baku dan masukkan jumlah yang valid!');
       return;
     }
 
@@ -219,13 +220,13 @@ export default function CashierStok() {
 
       if (error) throw error;
 
-      alert(`Stok bahan "${target.name}" berhasil ditambah! Stok produk berbasis resep otomatis diperbarui.`);
+      notify(`Stok bahan "${target.name}" berhasil ditambah! Stok produk berbasis resep otomatis diperbarui.`);
       setShowAddIngModal(false);
       setSelectedIngId('');
       setAddIngQty('');
       fetchInventory();
     } catch (err) {
-      alert('Gagal menambah stok bahan baku: ' + err.message);
+      notify('Gagal menambah stok bahan baku: ' + err.message);
     }
   };
 
@@ -295,7 +296,7 @@ export default function CashierStok() {
             type="button"
             onClick={() => {
               if (manualProductsOnly.length === 0) {
-                alert('Semua produk menggunakan resep bahan baku. Tambah stok melalui menu Bahan Baku.');
+                notify('Semua produk menggunakan resep bahan baku. Tambah stok melalui menu Bahan Baku.');
                 return;
               }
               setSelectedProdId(manualProductsOnly[0]?.id || '');

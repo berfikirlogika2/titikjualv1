@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -453,7 +454,7 @@ export default function OwnerStaf() {
   const handleSaveStaff = async (e) => {
     e.preventDefault();
     if (!formName.trim()) {
-      alert('Nama anggota staf wajib diisi!');
+      notify('Nama anggota staf wajib diisi!');
       return;
     }
 
@@ -536,7 +537,7 @@ export default function OwnerStaf() {
               : item
           )
         );
-        alert('Gaji pokok, komisi & biodata staf berhasil disimpan!');
+        notify('Gaji pokok, komisi & biodata staf berhasil disimpan!');
       } else {
         const newId = crypto.randomUUID();
         await persistStaffWithFallback(
@@ -548,13 +549,13 @@ export default function OwnerStaf() {
         );
         saveLocalStaffOverride(newId, commissionSettings);
         saveLocalStaffOverride(formName.trim().toLowerCase(), commissionSettings);
-        alert('Anggota staf / karyawan baru berhasil ditambahkan!');
+        notify('Anggota staf / karyawan baru berhasil ditambahkan!');
         await fetchStaffAndSales();
       }
 
       setIsModalOpen(false);
     } catch (err) {
-      alert('Gagal menyimpan data staf: ' + err.message);
+      notify('Gagal menyimpan data staf: ' + err.message);
     } finally {
       setIsSaving(false);
     }
@@ -572,11 +573,11 @@ export default function OwnerStaf() {
 
     const amountToPay = parseRupiah(payAmountInput);
     if (amountToPay <= 0) {
-      alert('Masukkan nominal komisi yang dibayarkan!');
+      notify('Masukkan nominal komisi yang dibayarkan!');
       return;
     }
     if (amountToPay > payModalData.perf.remainingCommission) {
-      alert(
+      notify(
         `Nominal melebihi sisa komisi tersedia (Rp ${formatRupiah(
           payModalData.perf.remainingCommission
         )}).`
@@ -606,7 +607,7 @@ export default function OwnerStaf() {
       });
       if (error) throw error;
 
-      alert(
+      notify(
         `Komisi Rp ${formatRupiah(
           amountToPay
         )} (${invoiceCode}) untuk ${staffName} berhasil dicatat sebagai pengeluaran di Laporan & Transaksi!`
@@ -614,7 +615,7 @@ export default function OwnerStaf() {
       setPayModalData(null);
       await fetchStaffAndSales();
     } catch (err) {
-      alert('Gagal mencatat pembayaran komisi: ' + err.message);
+      notify('Gagal mencatat pembayaran komisi: ' + err.message);
     } finally {
       setIsPaying(false);
     }
@@ -633,7 +634,7 @@ export default function OwnerStaf() {
 
     const amountToPay = parseRupiah(salaryAmountInput);
     if (amountToPay <= 0) {
-      alert('Masukkan nominal gaji yang dibayarkan!');
+      notify('Masukkan nominal gaji yang dibayarkan!');
       return;
     }
 
@@ -667,7 +668,7 @@ export default function OwnerStaf() {
 
       if (txErr) throw txErr;
 
-      alert(
+      notify(
         `Gaji Rp ${formatRupiah(
           amountToPay
         )} (${invoiceCode}) untuk ${staffName} berhasil dicatat sebagai pengeluaran di Rekap Transaksi & Laporan!`
@@ -675,14 +676,14 @@ export default function OwnerStaf() {
       setPaySalaryData(null);
       await fetchStaffAndSales();
     } catch (err) {
-      alert('Gagal mencatat pembayaran gaji: ' + err.message);
+      notify('Gagal mencatat pembayaran gaji: ' + err.message);
     } finally {
       setIsPayingSalary(false);
     }
   };
 
   const handleDeleteStaff = async (id) => {
-    if (!window.confirm('Hapus anggota staf ini dari daftar?')) return;
+    if (!(await confirmDialog('Hapus anggota staf ini dari daftar?'))) return;
     try {
       const ownerId = await getActiveOwnerId();
       const { error } = await supabase
@@ -693,7 +694,7 @@ export default function OwnerStaf() {
       if (error) throw error;
       setStaffList((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
-      alert('Gagal menghapus staf: ' + err.message);
+      notify('Gagal menghapus staf: ' + err.message);
     }
   };
 

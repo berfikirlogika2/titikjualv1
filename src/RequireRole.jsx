@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { LoaderCircle } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { getProfileForAuthUser } from './ownerContext';
@@ -12,6 +12,7 @@ import {
 export default function RequireRole({ role }) {
   const location = useLocation();
   const [access, setAccess] = useState({ status: 'checking', message: '', key: '' });
+  const [retryCount, setRetryCount] = useState(0);
   const pathname = location.pathname;
   const accessKey = `${role}:${pathname}`;
 
@@ -24,7 +25,7 @@ export default function RequireRole({ role }) {
         if (sessionError) throw sessionError;
 
         if (!sessionData.session?.user?.id) {
-          if (active) setAccess({ status: 'denied', message: '', key: accessKey });
+          if (active) setAccess({ status: 'unauthenticated', message: '', key: accessKey });
           return;
         }
 
@@ -34,14 +35,37 @@ export default function RequireRole({ role }) {
         } = await supabase.auth.getUser();
         if (userError) throw userError;
         if (!user || user.id !== sessionData.session.user.id) {
-          if (active) setAccess({ status: 'denied', message: '', key: accessKey });
+          if (active) setAccess({ status: 'unauthenticated', message: '', key: accessKey });
           return;
         }
 
-        const profile = await getProfileForAuthUser(user.id);
+        let profile;
+        try {
+          profile = await getProfileForAuthUser(user.id);
+        } catch (error) {
+          if (active) {
+            setAccess({
+              status: 'profile-unavailable',
+              message: error.message || 'Profil belum dapat dimuat.',
+              key: accessKey,
+            });
+          }
+          return;
+        }
 
-        const profileRole = String(profile?.role || '').trim().toLowerCase();
-        if (!profile || profileRole !== role) {
+        if (!profile) {
+          if (active) {
+            setAccess({
+              status: 'profile-unavailable',
+              message: 'Profil pengguna belum tersedia. Sesi Anda tetap aktif.',
+              key: accessKey,
+            });
+          }
+          return;
+        }
+
+        const profileRole = String(profile.role || '').trim().toLowerCase();
+        if (profileRole !== role) {
           if (active) setAccess({ status: 'denied', message: '', key: accessKey });
           return;
         }
@@ -97,7 +121,7 @@ export default function RequireRole({ role }) {
     return () => {
       active = false;
     };
-  }, [accessKey, pathname, role]);
+  }, [accessKey, pathname, retryCount, role]);
 
   if (access.status === 'checking' || access.key !== accessKey) {
     return (
@@ -107,6 +131,14 @@ export default function RequireRole({ role }) {
     );
   }
   if (access.status === 'denied') {
+    const destinations = {
+      owner: '/owner-dashboard',
+      admin: '/admin-dashboard',
+      kasir: '/kasir',
+    };
+    return <Navigate to={destinations[role] || '/login-form'} replace />;
+  }
+  if (access.status === 'unauthenticated') {
     return <Navigate to="/login-form" replace />;
   }
   if (access.status === 'subscription-required') {
@@ -114,9 +146,36 @@ export default function RequireRole({ role }) {
   }
   if (access.status === 'error') {
     return (
-      <main role="alert">
-        <p>Sesi atau profil pengguna tidak dapat diverifikasi: {access.message}</p>
-        <Link to="/login-form">Kembali ke halaman masuk</Link>
+      <main className="min-h-dvh flex items-center justify-center bg-[#F1F2F6] p-5 text-[#181b2b]">
+        <section className="w-full max-w-md rounded-3xl border border-[#E9EBED] bg-white p-6 text-center shadow-lg">
+          <h1 className="text-lg font-bold">Sesi belum dapat diverifikasi</h1>
+          <p className="mt-2 text-sm text-slate-600">{access.message}</p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((count) => count + 1)}
+            className="mt-5 rounded-xl bg-[#01a684] px-5 py-2.5 text-sm font-semibold text-white"
+          >
+            Coba lagi
+          </button>
+        </section>
+      </main>
+    );
+  }
+  if (access.status === 'profile-unavailable') {
+    return (
+      <main className="min-h-dvh flex items-center justify-center bg-[#F1F2F6] p-5 text-[#181b2b]">
+        <section className="w-full max-w-md rounded-3xl border border-[#E9EBED] bg-white p-6 text-center shadow-lg">
+          <h1 className="text-lg font-bold">Profil belum dapat dimuat</h1>
+          <p className="mt-2 text-sm text-slate-600">{access.message}</p>
+          <p className="mt-2 text-xs text-slate-500">Sesi Supabase Auth tetap aktif. Coba lagi tanpa masuk ulang.</p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((count) => count + 1)}
+            className="mt-5 rounded-xl bg-[#01a684] px-5 py-2.5 text-sm font-semibold text-white"
+          >
+            Coba lagi
+          </button>
+        </section>
       </main>
     );
   }

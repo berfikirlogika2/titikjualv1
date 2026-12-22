@@ -2,7 +2,7 @@
 
 ## Supabase migrations
 
-Run the SQL migrations in `supabase/migrations` against the project database. They add product fields, owner-scoped categories, and the `profiles`/legacy-login security setup. Apply migrations before deploying the Edge Functions so legacy credentials have been moved and `auth_user_id` is available.
+Run the SQL migrations in `supabase/migrations` against the project database. They add product fields, owner-scoped categories, the `profiles`/legacy-login security setup, and database guards that protect product pricing and the auth-user profile trigger. Apply migrations before deploying the Edge Functions so legacy credentials have been moved and `auth_user_id` is available.
 
 Deploy `auth-login` and `create-staff-account` with the Supabase CLI. The login function is public by design but validates credentials server-side, rate-limits legacy login attempts, and returns a Supabase Auth session; `create-staff-account` requires an owner session. Supabase Edge Function secrets (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`) must be configured by the project and must never be added to client code.
 

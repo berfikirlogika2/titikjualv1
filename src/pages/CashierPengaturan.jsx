@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, LogOut, Lock, Save } from 'lucide-react';
@@ -106,9 +107,9 @@ export default function CashierPengaturan() {
       localStorage.setItem('username', updatePayload.username);
       localStorage.setItem('user_phone', updatePayload.phone);
 
-      alert('Profil berhasil diperbarui dan disinkronkan!');
+      notify('Profil berhasil diperbarui dan disinkronkan!');
     } catch (err) {
-      alert('Gagal memperbarui profil: ' + err.message);
+      notify('Gagal memperbarui profil: ' + err.message);
     } finally {
       setSaving(false);
     }
@@ -117,11 +118,11 @@ export default function CashierPengaturan() {
   const handleUpdatePassword = async (e) => {
     e.preventDefault();
     if (!passwords.newPass || passwords.newPass.length < 6) {
-      alert('Kata sandi baru minimal 6 karakter.');
+      notify('Kata sandi baru minimal 6 karakter.');
       return;
     }
     if (passwords.newPass !== passwords.confirmPass) {
-      alert('Konfirmasi kata sandi baru tidak cocok!');
+      notify('Konfirmasi kata sandi baru tidak cocok!');
       return;
     }
 
@@ -137,18 +138,23 @@ export default function CashierPengaturan() {
       const { error: legacyCredentialError } = await supabase.rpc('clear_legacy_login_credential');
       if (legacyCredentialError) throw legacyCredentialError;
 
-      alert('Kata sandi berhasil diperbarui! Gunakan sandi baru saat login berikutnya.');
+      notify('Kata sandi berhasil diperbarui! Gunakan sandi baru saat login berikutnya.');
       setPasswords({ newPass: '', confirmPass: '' });
     } catch (err) {
-      alert('Gagal memperbarui kata sandi: ' + err.message);
+      notify('Gagal memperbarui kata sandi: ' + err.message);
     }
   };
 
   const handleLogout = async () => {
-    if (window.confirm('Apakah Anda yakin ingin keluar dari aplikasi?')) {
-      await supabase.auth.signOut();
-      localStorage.clear();
-      navigate('/login');
+    if (await confirmDialog('Apakah Anda yakin ingin keluar dari aplikasi?')) {
+      try {
+        const { error } = await supabase.auth.signOut();
+        if (error) throw error;
+        localStorage.clear();
+        navigate('/login', { replace: true });
+      } catch (error) {
+        notify(`Gagal keluar dari akun: ${error.message}`);
+      }
     }
   };
 

@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -169,17 +170,17 @@ export default function OwnerBahan() {
       setDaftarKategori([...daftarKategori, formKategoriBaru.trim()]);
       setKategoriError('');
       setFormKategoriBaru('');
-      alert('Kategori baru berhasil ditambahkan!');
+      notify('Kategori baru berhasil ditambahkan!');
     } catch (err) {
       const message = err?.message || String(err);
       console.error('Gagal menambah kategori:', message);
-      alert('Gagal menambah kategori ke database: ' + message);
+      notify('Gagal menambah kategori ke database: ' + message);
     }
   };
 
   const handleDeleteKategori = async (kat) => {
-    if (daftarKategori.length <= 1) return alert('Minimal harus ada 1 kategori!');
-    if (window.confirm(`Hapus kategori ${kat}?`)) {
+    if (daftarKategori.length <= 1) return notify('Minimal harus ada 1 kategori!');
+    if (await confirmDialog(`Hapus kategori ${kat}?`)) {
       try {
         const currentOwnerId = getOwnerId();
         const { error } = await supabase
@@ -193,11 +194,11 @@ export default function OwnerBahan() {
         setDaftarKategori(daftarKategori.filter(k => k !== kat));
         setKategoriError('');
         if (selectedKategoriFilter === kat) setSelectedKategoriFilter('Semua');
-        alert('Kategori berhasil dihapus!');
+        notify('Kategori berhasil dihapus!');
       } catch (err) {
         const message = err?.message || String(err);
         console.error('Gagal menghapus kategori:', message);
-        alert('Gagal menghapus kategori: ' + message);
+        notify('Gagal menghapus kategori: ' + message);
       }
     }
   };
@@ -247,14 +248,14 @@ export default function OwnerBahan() {
           .eq('owner_id', currentOwnerId);
 
         if (error) throw error;
-        alert('Bahan baku dan stok berhasil diperbarui!');
+        notify('Bahan baku dan stok berhasil diperbarui!');
       } else {
         const { error } = await supabase
           .from('ingredients')
           .insert([payload]);
 
         if (error) throw error;
-        alert('Bahan baku berhasil ditambahkan!');
+        notify('Bahan baku berhasil ditambahkan!');
       }
 
       setIsModalOpen(false);
@@ -262,14 +263,14 @@ export default function OwnerBahan() {
     } catch (err) {
       const message = err?.message || String(err);
       console.error('Gagal menyimpan bahan:', message);
-      alert('Gagal menyimpan ke database: ' + message);
+      notify('Gagal menyimpan ke database: ' + message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteBahan = async (id) => {
-    if (window.confirm('Hapus item bahan baku ini dari database?')) {
+    if (await confirmDialog('Hapus item bahan baku ini dari database?')) {
       try {
         const currentOwnerId = getOwnerId();
         const { error } = await supabase
@@ -284,7 +285,7 @@ export default function OwnerBahan() {
       } catch (err) {
         const message = err?.message || String(err);
         console.error('Gagal menghapus bahan:', message);
-        alert('Gagal menghapus bahan: ' + message);
+        notify('Gagal menghapus bahan: ' + message);
       }
     }
   };

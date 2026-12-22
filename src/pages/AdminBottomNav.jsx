@@ -12,6 +12,8 @@ import {
   Store,
   LogOut,
 } from 'lucide-react';
+import { supabase } from '../supabaseClient';
+import { notify } from '../notifications';
 
 export default function AdminBottomNav() {
   const navigate = useNavigate();
@@ -47,6 +49,16 @@ export default function AdminBottomNav() {
     if (location.pathname !== path) {
       navigate(path);
     }
+  };
+
+  const handleLogout = async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      notify(`Gagal keluar dari akun: ${error.message}`);
+      return;
+    }
+    localStorage.clear();
+    navigate('/login', { replace: true });
   };
 
   return (
@@ -155,7 +167,7 @@ export default function AdminBottomNav() {
         <div className="p-3.5 border-t border-white/10 bg-black/20 shrink-0 flex flex-col gap-1.5">
           <button
             type="button"
-            onClick={() => navigate('/login')}
+            onClick={handleLogout}
             className="w-full flex items-center justify-center gap-2 bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 py-2 px-3 rounded-xl text-[11px] font-bold transition-all cursor-pointer border-0"
           >
             <LogOut size={13} />

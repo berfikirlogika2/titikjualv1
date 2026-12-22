@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Filter, Image as ImageIcon, X, RefreshCw } from 'lucide-react';
@@ -185,7 +186,7 @@ export default function OwnerSemuaTransaksi() {
 
   const handleExportCsv = () => {
     if (filteredTransactions.length === 0) {
-      alert('Tidak ada data transaksi untuk diekspor.');
+      notify('Tidak ada data transaksi untuk diekspor.');
       return;
     }
 

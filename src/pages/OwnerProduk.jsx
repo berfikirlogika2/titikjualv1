@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -16,6 +17,7 @@ import {
   LoaderCircle,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import OwnerBottomNav from './OwnerBottomNav';
 
 const createSku = () => `SKU-${Math.floor(100 + Math.random() * 900)}`;
@@ -207,27 +209,7 @@ export default function OwnerProduk() {
   const [marketSearchQuery, setMarketSearchQuery] = useState('');
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('owner');
   }, []);
 
   const fetchAllData = useCallback(async () => {
@@ -235,12 +217,7 @@ export default function OwnerProduk() {
     try {
       const currentOwnerId = await getActiveOwnerId();
 
-      const [
-        { data: prodData },
-        { data: bahanData },
-        { data: stafData },
-        { data: expenseData, error: expenseError },
-      ] = await Promise.all([
+      const [productResult, ingredientResult, staffResult, expenseResult] = await Promise.all([
         supabase
           .from('products')
           .select('*')
@@ -253,7 +230,7 @@ export default function OwnerProduk() {
           .order('nama', { ascending: true }),
         supabase
           .from('profiles')
-          .select('gaji_pokok, uang_makan, tunjangan, role')
+          .select('*')
           .eq('owner_id', currentOwnerId),
         supabase
           .from('monthly_expense_estimates')
@@ -261,7 +238,14 @@ export default function OwnerProduk() {
           .eq('owner_id', currentOwnerId)
           .maybeSingle(),
       ]);
-      if (expenseError) throw expenseError;
+      const queryError = [productResult, ingredientResult, staffResult, expenseResult]
+        .find((result) => result.error)?.error;
+      if (queryError) throw queryError;
+
+      const prodData = productResult.data;
+      const bahanData = ingredientResult.data;
+      const stafData = staffResult.data;
+      const expenseData = expenseResult.data;
 
       setProducts(prodData || []);
       setMasterBahan(bahanData || []);
@@ -389,11 +373,11 @@ export default function OwnerProduk() {
     if (!file) return;
     e.target.value = '';
     if (!file.type.startsWith('image/')) {
-      alert('Pilih file gambar yang valid (JPG, PNG, WEBP, dll).');
+      notify('Pilih file gambar yang valid (JPG, PNG, WEBP, dll).');
       return;
     }
     if (file.size > MAX_PRODUCT_IMAGE_SIZE) {
-      alert('Ukuran gambar maksimal 5 MB.');
+      notify('Ukuran gambar maksimal 5 MB.');
       return;
     }
     setIsCompressingImage(true);
@@ -402,7 +386,7 @@ export default function OwnerProduk() {
       setFormImageUrl(compressed);
       setIsImagePickerOpen(false);
     } catch (err) {
-      alert('Gagal memproses gambar: ' + err.message);
+      notify('Gagal memproses gambar: ' + err.message);
     } finally {
       setIsCompressingImage(false);
     }
@@ -413,7 +397,7 @@ export default function OwnerProduk() {
     const namaKategori = formKategoriBaru.trim();
     if (!namaKategori) return;
     if (daftarKategori.some((kategori) => kategori.toLowerCase() === namaKategori.toLowerCase())) {
-      alert('Kategori tersebut sudah tersedia.');
+      notify('Kategori tersebut sudah tersedia.');
       return;
     }
 
@@ -433,7 +417,7 @@ export default function OwnerProduk() {
       const message = error?.message || String(error);
       setKategoriError(message);
       console.error('Gagal menambahkan kategori produk:', message);
-      alert('Gagal menambahkan kategori produk: ' + message);
+      notify('Gagal menambahkan kategori produk: ' + message);
     } finally {
       setIsSavingKategori(false);
     }
@@ -441,10 +425,10 @@ export default function OwnerProduk() {
 
   const handleDeleteKategori = async (namaKategori) => {
     if (daftarKategori.length <= 1) {
-      alert('Minimal harus ada 1 kategori produk.');
+      notify('Minimal harus ada 1 kategori produk.');
       return;
     }
-    if (!window.confirm(`Hapus kategori "${namaKategori}"? Produk yang sudah memakai kategori ini tidak ikut dihapus.`)) {
+    if (!(await confirmDialog(`Hapus kategori "${namaKategori}"? Produk yang sudah memakai kategori ini tidak ikut dihapus.`))) {
       return;
     }
 
@@ -466,7 +450,7 @@ export default function OwnerProduk() {
       const message = error?.message || String(error);
       setKategoriError(message);
       console.error('Gagal menghapus kategori produk:', message);
-      alert('Gagal menghapus kategori produk: ' + message);
+      notify('Gagal menghapus kategori produk: ' + message);
     }
   };
 
@@ -533,7 +517,7 @@ export default function OwnerProduk() {
 
   const handleAddResepRow = () => {
     if (masterBahan.length === 0) {
-      alert('Belum ada bahan baku di Gudang. Tambahkan bahan di menu Bahan terlebih dahulu!');
+      notify('Belum ada bahan baku di Gudang. Tambahkan bahan di menu Bahan terlebih dahulu!');
       return;
     }
     const firstBahan = masterBahan[0];
@@ -576,7 +560,24 @@ export default function OwnerProduk() {
   const handleSaveProduk = async (e) => {
     e.preventDefault();
     if (!formNama.trim()) {
-      alert('Nama produk wajib diisi!');
+      notify('Nama produk wajib diisi!');
+      return;
+    }
+    if (
+      tipeStok === 'bahan' &&
+      (!resepList.length ||
+        resepList.some((row) => !row.bahanId || !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0))
+    ) {
+      notify('Tambahkan minimal satu bahan resep dengan takaran lebih dari 0.');
+      return;
+    }
+    if (
+      !Number.isFinite(Number(formStokMin)) ||
+      Number(formStokMin) < 0 ||
+      (tipeStok === 'manual' &&
+        (!Number.isFinite(Number(formStokManual)) || Number(formStokManual) < 0))
+    ) {
+      notify('Stok dan batas minimum harus berupa angka nol atau lebih.');
       return;
     }
 
@@ -662,7 +663,7 @@ export default function OwnerProduk() {
       }
 
       const actionLabel = editingId ? 'Produk & resep berhasil diperbarui!' : 'Produk & resep baru berhasil ditambahkan!';
-      alert(
+      notify(
         omittedColumns.length > 0
           ? `${actionLabel}\nKolom ${omittedColumns.join(', ')} belum tersedia sehingga tidak tersimpan. Terapkan migrasi Supabase untuk menyimpan semua data produk.`
           : actionLabel
@@ -671,21 +672,21 @@ export default function OwnerProduk() {
       await fetchAllData();
     } catch (err) {
       console.error('Gagal menyimpan produk:', err.message);
-      alert('Gagal menyimpan produk: ' + err.message);
+      notify('Gagal menyimpan produk: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteProduk = async (id) => {
-    if (!window.confirm('Hapus produk ini dari katalog?')) return;
+    if (!(await confirmDialog('Hapus produk ini dari katalog?'))) return;
     try {
       const ownerId = await getActiveOwnerId();
       const { error } = await supabase.from('products').delete().eq('id', id).eq('owner_id', ownerId);
       if (error) throw error;
       setProducts((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {
-      alert('Gagal menghapus produk: ' + err.message);
+      notify('Gagal menghapus produk: ' + err.message);
     }
   };
 

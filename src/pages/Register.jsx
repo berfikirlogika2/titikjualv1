@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -31,15 +32,15 @@ function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!agreedToTerms) {
-      alert('Anda harus menyetujui Syarat & Ketentuan terlebih dahulu.');
+      notify('Anda harus menyetujui Syarat & Ketentuan terlebih dahulu.');
       return;
     }
     if (formData.password.length < 8) {
-      alert('Password minimal 8 karakter.');
+      notify('Password minimal 8 karakter.');
       return;
     }
     if (formData.password !== formData.confirmPassword) {
-      alert('Password dan Konfirmasi Password tidak cocok!');
+      notify('Password dan Konfirmasi Password tidak cocok!');
       return;
     }
 
@@ -81,12 +82,12 @@ function Register() {
       sessionStorage.setItem('registrationOtpSent', 'true');
       sessionStorage.setItem('registrationOtpCooldownUntil', String(Date.now() + RESEND_COOLDOWN_MS));
       localStorage.setItem('regEmail', payload.email);
-      alert('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
+      notify('Kode verifikasi telah dikirim. Masukkan kode tersebut untuk melanjutkan pendaftaran.');
 
       navigate('/register-otp', { state: { email: payload.email } });
     } catch (error) {
       console.error('Gagal Mendaftar:', error.message);
-      alert('Gagal Mendaftar: ' + error.message);
+      notify('Gagal Mendaftar: ' + error.message);
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,6 @@
 // src/midtransService.js
 import { supabase } from './supabaseClient';
+import { getEdgeFunctionErrorMessage } from './notifications';
 
 export async function loadMidtransSnap() {
   const environment = import.meta.env.VITE_MIDTRANS_ENV;
@@ -72,7 +73,9 @@ export async function createMidtransTransaction(payload) {
       body: payload
     });
 
-    if (error) throw error;
+    if (error) {
+      throw new Error((await getEdgeFunctionErrorMessage(error)) || error.message);
+    }
     if (data.error) throw new Error(data.error);
 
     return data; // Mengembalikan token snap

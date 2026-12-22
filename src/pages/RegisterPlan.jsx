@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -39,14 +40,14 @@ function RegisterPlan() {
       } = await supabase.auth.getUser();
       if (userError) throw userError;
       if (!user?.email_confirmed_at) {
-        alert('Verifikasi email diperlukan sebelum memilih paket.');
+        notify('Verifikasi email diperlukan sebelum memilih paket.');
         navigate('/register');
         return;
       }
       authenticatedUser = user;
     } catch (err) {
       console.error('Gagal memeriksa verifikasi email:', err.message);
-      alert('Status verifikasi email tidak dapat diperiksa. Silakan coba lagi.');
+      notify('Status verifikasi email tidak dapat diperiksa. Silakan coba lagi.');
       return;
     }
 
@@ -101,7 +102,7 @@ function RegisterPlan() {
       if (updateError) throw updateError;
     } catch (err) {
       console.error('Gagal menyimpan pilihan paket:', err);
-      alert('Pilihan paket gagal disimpan. Silakan coba lagi.');
+      notify('Pilihan paket gagal disimpan. Silakan coba lagi.');
       return;
     } finally {
       setLoading(false);

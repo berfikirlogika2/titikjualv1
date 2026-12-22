@@ -1,3 +1,4 @@
+import { getEdgeFunctionErrorMessage, notify } from '../notifications';
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Copy, CheckCircle2 } from 'lucide-react';
@@ -43,15 +44,15 @@ export default function OwnerRegisterAkun() {
     const cleanUsername = username.trim();
 
     if (!cleanNama || !cleanEmail || !cleanTelepon || !cleanUsername || !password) {
-      alert('Mohon lengkapi semua data formulir!');
+      notify('Mohon lengkapi semua data formulir!');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      alert('Mohon masukkan alamat email yang valid.');
+      notify('Mohon masukkan alamat email yang valid.');
       return;
     }
     if (!['kasir', 'admin', 'owner'].includes(accountRole)) {
-      alert('Role akun tidak valid.');
+      notify('Role akun tidak valid.');
       return;
     }
 
@@ -114,7 +115,11 @@ export default function OwnerRegisterAkun() {
         'create-staff-account',
         { body: { profile: payload, password } }
       );
-      if (createAccountError) throw createAccountError;
+      if (createAccountError) {
+        throw new Error(
+          (await getEdgeFunctionErrorMessage(createAccountError)) || createAccountError.message,
+        );
+      }
       if (!createdAccount?.profileId) {
         throw new Error('Layanan tidak mengembalikan identitas profil akun baru.');
       }
@@ -147,7 +152,7 @@ export default function OwnerRegisterAkun() {
       setCreatedCredentials({ username: cleanUsername, password });
     } catch (err) {
       console.error('Gagal membuat akun:', err.message);
-      alert('Terjadi kesalahan saat mendaftarkan akun: ' + err.message);
+      notify('Terjadi kesalahan saat mendaftarkan akun: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }

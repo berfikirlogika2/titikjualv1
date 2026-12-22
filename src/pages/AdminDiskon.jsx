@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -149,25 +150,25 @@ export default function AdminDiskon() {
           .eq('id', editingId)
           .eq('owner_id', currentOwnerId);
         if (error) throw error;
-        alert('Voucher diskon berhasil diperbarui!');
+        notify('Voucher diskon berhasil diperbarui!');
       } else {
         const { error } = await supabase.from('discounts').insert([payload]);
         if (error) throw error;
-        alert('Voucher diskon berhasil dibuat!');
+        notify('Voucher diskon berhasil dibuat!');
       }
 
       setIsModalOpen(false);
       fetchDiskon();
     } catch (err) {
       console.error('Gagal menyimpan diskon:', err.message);
-      alert('Gagal menyimpan ke database: ' + err.message);
+      notify('Gagal menyimpan ke database: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDeleteDiskon = async (id) => {
-    if (window.confirm('Hapus voucher diskon ini dari database?')) {
+    if (await confirmDialog('Hapus voucher diskon ini dari database?')) {
       try {
         const currentOwnerId = await getOwnerId();
         const { error } = await supabase
@@ -179,7 +180,7 @@ export default function AdminDiskon() {
         setDiskonList(diskonList.filter((d) => d.id !== id));
       } catch (err) {
         console.error('Gagal menghapus diskon:', err.message);
-        alert('Gagal menghapus diskon.');
+        notify('Gagal menghapus diskon.');
       }
     }
   };

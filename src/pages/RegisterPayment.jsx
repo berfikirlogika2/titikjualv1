@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -47,7 +48,7 @@ function RegisterPayment() {
 
   const handlePay = async () => {
     if (!snapReady || !window.snap) {
-      alert(snapLoadError || 'Layanan pembayaran Midtrans belum siap.');
+      notify(snapLoadError || 'Layanan pembayaran Midtrans belum siap.');
       return;
     }
 
@@ -106,20 +107,20 @@ function RegisterPayment() {
           navigate('/register-success');
         },
         onPending: function (result) {
-          alert('Pembayaran tertunda. Selesaikan pembayaran Anda.');
+          notify('Pembayaran tertunda. Selesaikan pembayaran Anda.');
           console.log(result);
         },
         onError: function (result) {
-          alert('Pembayaran gagal! Silakan coba lagi.');
+          notify('Pembayaran gagal! Silakan coba lagi.');
           console.log(result);
         },
         onClose: function () {
-          alert('Anda menutup jendela pembayaran sebelum selesai.');
+          notify('Anda menutup jendela pembayaran sebelum selesai.');
         },
       });
     } catch (err) {
       console.error('Payment Error:', err);
-      alert('Gagal memproses pembayaran: ' + (err.message || 'Terjadi kesalahan sistem'));
+      notify('Gagal memproses pembayaran: ' + (err.message || 'Terjadi kesalahan sistem'));
     } finally {
       setLoading(false);
     }

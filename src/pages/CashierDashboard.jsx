@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -226,7 +227,7 @@ export default function CashierDashboard() {
 
   const handleProductClick = (product) => {
     if (product.stok <= 0) {
-      alert(`Stok "${product.name}" sedang habis!`);
+      notify(`Stok "${product.name}" sedang habis!`);
       return;
     }
     if (product.hasVariants && product.variants.length > 0) {
@@ -246,7 +247,7 @@ export default function CashierDashboard() {
       const existing = prev.find((item) => item.cartId === cartKey);
       if (existing) {
         if (existing.qty + 1 > product.stok) {
-          alert(`Maksimal stok tersedia untuk "${itemName}" adalah ${product.stok} ${product.satuan}.`);
+          notify(`Maksimal stok tersedia untuk "${itemName}" adalah ${product.stok} ${product.satuan}.`);
           return prev;
         }
         return prev.map((item) => (item.cartId === cartKey ? { ...item, qty: item.qty + 1 } : item));
@@ -278,7 +279,7 @@ export default function CashierDashboard() {
           const maxStock = prod ? prod.stok : 999;
           const nextQty = item.qty + delta;
           if (nextQty > maxStock) {
-            alert(`Stok tersedia hanya ${maxStock} ${prod?.satuan || 'item'}.`);
+            notify(`Stok tersedia hanya ${maxStock} ${prod?.satuan || 'item'}.`);
             return item;
           }
           return { ...item, qty: nextQty };
@@ -292,7 +293,7 @@ export default function CashierDashboard() {
 
   const handleProceedToOrder = () => {
     if (cart.length === 0) {
-      alert('Keranjang pesanan masih kosong!');
+      notify('Keranjang pesanan masih kosong!');
       return;
     }
     navigate('/kasir/pesanan', {

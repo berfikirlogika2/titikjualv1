@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, UserPlus, ArrowRight } from 'lucide-react';
@@ -17,7 +18,7 @@ export default function OwnerRegisterStaff() {
     e.preventDefault();
     const currentOwnerId = localStorage.getItem('owner_id');
     if (!currentOwnerId) {
-      alert('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+      notify('Identitas toko tidak ditemukan. Silakan masuk kembali.');
       return;
     }
 
@@ -39,7 +40,7 @@ export default function OwnerRegisterStaff() {
 
     // Validasi input khusus Staff / Umum
     if (!nama || !email || !telepon) {
-      alert('Mohon lengkapi Nama, Email, dan Nomor Telepon untuk Staff!');
+      notify('Mohon lengkapi Nama, Email, dan Nomor Telepon untuk Staff!');
       return;
     }
 
@@ -67,11 +68,11 @@ export default function OwnerRegisterStaff() {
       if (error) throw error;
 
       // Notifikasi bersih tanpa memunculkan username/password sama sekali
-      alert('Data staff berhasil ditambahkan!');
+      notify('Data staff berhasil ditambahkan!');
       navigate('/owner/staf');
     } catch (err) {
       console.error('Gagal menyimpan staff:', err.message);
-      alert('Gagal menyimpan ke database: ' + err.message);
+      notify('Gagal menyimpan ke database: ' + err.message);
     } finally {
       setIsSubmitting(false);
     }

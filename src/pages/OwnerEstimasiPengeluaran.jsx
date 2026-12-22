@@ -1,3 +1,4 @@
+import { notify } from '../notifications';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -253,7 +254,7 @@ export default function OwnerEstimasiPengeluaran() {
   const handleSaveEstimate = async (e) => {
     e.preventDefault();
     if (loadError) {
-      alert('Data estimasi belum berhasil dimuat. Muat ulang halaman sebelum menyimpan.');
+      notify('Data estimasi belum berhasil dimuat. Muat ulang halaman sebelum menyimpan.');
       return;
     }
     setSaving(true);
@@ -275,9 +276,9 @@ export default function OwnerEstimasiPengeluaran() {
         .upsert(payload, { onConflict: 'owner_id' });
 
       if (error) throw error;
-      alert('Estimasi pengeluaran bulanan berhasil disimpan!');
+      notify('Estimasi pengeluaran bulanan berhasil disimpan!');
     } catch (err) {
-      alert('Gagal menyimpan estimasi pengeluaran: ' + err.message);
+      notify('Gagal menyimpan estimasi pengeluaran: ' + err.message);
     } finally {
       setSaving(false);
     }

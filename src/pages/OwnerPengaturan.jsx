@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -350,10 +351,10 @@ export default function OwnerPengaturan() {
 
       localStorage.setItem('pos_store_settings', JSON.stringify(payload));
       setIsDirty(false);
-      alert('Seluruh pengaturan sistem berhasil disimpan ke Supabase!');
+      notify('Seluruh pengaturan sistem berhasil disimpan ke Supabase!');
     } catch (err) {
       console.error('Gagal menyimpan pengaturan:', err.message);
-      alert('Gagal menyimpan ke database: ' + err.message);
+      notify('Gagal menyimpan ke database: ' + err.message);
     } finally {
       setIsSaving(false);
     }
@@ -388,7 +389,7 @@ export default function OwnerPengaturan() {
   const handleAddCustomText = () => {
     if (!inputCustomText.trim()) return;
     if (customTexts.length >= 3) {
-      alert('Maksimal penambahan 3 custom teks pada struk!');
+      notify('Maksimal penambahan 3 custom teks pada struk!');
       return;
     }
     setCustomTexts([...customTexts, inputCustomText.trim()]);
@@ -402,7 +403,7 @@ export default function OwnerPengaturan() {
   };
 
   const handleCancelSubscription = async () => {
-    if (window.confirm('Apakah Anda yakin ingin menghentikan langganan? Akses akan dibatasi setelah masa aktif berakhir.')) {
+    if (await confirmDialog('Apakah Anda yakin ingin menghentikan langganan? Akses akan dibatasi setelah masa aktif berakhir.')) {
       const updatedPaket = { ...paketAktif, status: 'Non-Aktif / Menunggu Berakhir' };
       setPaketAktif(updatedPaket);
       try {
@@ -410,7 +411,7 @@ export default function OwnerPengaturan() {
           .from('store_settings')
           .update({ paket_status: updatedPaket.status })
           .eq('owner_id', getOwnerId());
-        alert('Status langganan berhasil diperbarui.');
+        notify('Status langganan berhasil diperbarui.');
       } catch (err) {
         console.error(err);
       }
@@ -460,7 +461,7 @@ export default function OwnerPengaturan() {
       setIsProcessingPayment(false);
       setIsUpgradeModalOpen(false);
       setPaymentMethod(null);
-      alert(`Pembayaran Berhasil! Paket langganan Anda kini aktif sebagai ${chosen.name}.`);
+      notify(`Pembayaran Berhasil! Paket langganan Anda kini aktif sebagai ${chosen.name}.`);
     }, 1200);
   };
 
@@ -474,8 +475,8 @@ export default function OwnerPengaturan() {
       <header className="sticky top-0 z-40 bg-[#F1F2F6]/90 backdrop-blur-md border-b border-[#E9EBED]/50 px-3 lg:px-10 pt-[env(safe-area-inset-top)]">
         <div className="h-12 lg:h-16 flex items-center justify-between relative max-w-md md:max-w-3xl lg:max-w-7xl mx-auto">
           <button 
-            onClick={() => {
-              if (isDirty && !window.confirm('Ada perubahan yang belum disimpan. Yakin ingin keluar?')) {
+            onClick={async () => {
+              if (isDirty && !(await confirmDialog('Ada perubahan yang belum disimpan. Yakin ingin keluar?'))) {
                 return;
               }
               navigate(-1);

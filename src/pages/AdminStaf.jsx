@@ -1,3 +1,4 @@
+import { confirmDialog, notify } from '../notifications';
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -105,7 +106,7 @@ export default function AdminStaf() {
   const handleSaveEmployee = async (e) => {
     e.preventDefault();
     if (!formName.trim()) {
-      alert('Nama lengkap karyawan wajib diisi!');
+      notify('Nama lengkap karyawan wajib diisi!');
       return;
     }
 
@@ -132,7 +133,7 @@ export default function AdminStaf() {
           .eq('id', editingEmp.id)
           .eq('owner_id', ownerId);
         if (error) throw error;
-        alert('Biodata karyawan berhasil diperbarui!');
+        notify('Biodata karyawan berhasil diperbarui!');
       } else {
         const { error } = await supabase.from('profiles').insert([
           {
@@ -141,13 +142,13 @@ export default function AdminStaf() {
           },
         ]);
         if (error) throw error;
-        alert('Data karyawan baru berhasil ditambahkan!');
+        notify('Data karyawan baru berhasil ditambahkan!');
       }
 
       setIsModalOpen(false);
       await fetchEmployees();
     } catch (err) {
-      alert('Gagal menyimpan data karyawan: ' + err.message);
+      notify('Gagal menyimpan data karyawan: ' + err.message);
     } finally {
       setIsSaving(false);
     }
@@ -155,10 +156,10 @@ export default function AdminStaf() {
 
   const handleDeleteEmployee = async (emp) => {
     if ((emp.role || '').toLowerCase() === 'owner') {
-      alert('Akun Owner tidak dapat dihapus oleh Admin.');
+      notify('Akun Owner tidak dapat dihapus oleh Admin.');
       return;
     }
-    if (!window.confirm(`Hapus data karyawan "${emp.full_name || emp.username}"?`)) return;
+    if (!(await confirmDialog(`Hapus data karyawan "${emp.full_name || emp.username}"?`))) return;
     try {
       const ownerId = await getActiveOwnerId();
       const { error } = await supabase
@@ -169,7 +170,7 @@ export default function AdminStaf() {
       if (error) throw error;
       setEmployees((prev) => prev.filter((item) => item.id !== emp.id));
     } catch (err) {
-      alert('Gagal menghapus data karyawan: ' + err.message);
+      notify('Gagal menghapus data karyawan: ' + err.message);
     }
   };
 
