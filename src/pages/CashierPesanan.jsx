@@ -15,6 +15,7 @@ import {
   Store,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId } from '../ownerContext';
 
 const OWNER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESTAURANT_TAX_RATE = 10;
@@ -300,17 +301,11 @@ export default function CashierPesanan() {
   const navigate = useNavigate();
 
   const stateData = location.state || {};
-  const [cart] = useState(() => {
-    if (Array.isArray(stateData.cart) && stateData.cart.length > 0) return stateData.cart;
-    try {
-      const saved = localStorage.getItem('cashier_cart');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [cart, setCart] = useState(() =>
+    Array.isArray(stateData.cart) ? stateData.cart : []
+  );
 
-  const ownerId = stateData.ownerId || localStorage.getItem('owner_id') || '';
+  const [ownerId, setOwnerId] = useState('');
   const cashierName = stateData.cashierName || localStorage.getItem('nama_lengkap') || 'Kasir';
 
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0), 0);
@@ -344,11 +339,37 @@ export default function CashierPesanan() {
   const [sendingImage, setSendingImage] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    getActiveOwnerId('kasir')
+      .then((activeOwnerId) => {
+        if (active) {
+          if (!Array.isArray(stateData.cart) || stateData.cart.length === 0) {
+            try {
+              const savedCart = JSON.parse(
+                localStorage.getItem(`cashier_cart_${activeOwnerId}`) || '[]'
+              );
+              setCart(Array.isArray(savedCart) ? savedCart : []);
+            } catch {
+              setCart([]);
+            }
+          }
+          setOwnerId(activeOwnerId);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setTaxConfigError(err.message || 'Identitas toko tidak dapat diverifikasi.');
+        setTaxConfigReady(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [stateData.cart]);
+
+  useEffect(() => {
     const loadStoreConfig = async () => {
-      if (!ownerId) {
-        setTaxConfigError('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-        return;
-      }
+      if (!ownerId) return;
 
       try {
         const taxOwnerUuid = await resolveTaxOwnerUuid(ownerId);
@@ -548,6 +569,16 @@ export default function CashierPesanan() {
     try {
       const now = new Date();
       const invoiceCode = createInvoiceCode();
+      const cartProductIds = [...new Set(cart.map((item) => item.id))];
+      const { data: ownedProducts, error: productValidationError } = await supabase
+        .from('products')
+        .select('id')
+        .eq('owner_id', ownerId)
+        .in('id', cartProductIds);
+      if (productValidationError) throw productValidationError;
+      if ((ownedProducts || []).length !== cartProductIds.length) {
+        throw new Error('Keranjang memuat produk yang bukan milik toko aktif. Muat ulang halaman kasir.');
+      }
 
       const itemsLabel = cart.map((c) => `${c.qty}x ${c.cartItemName || c.name}`).join(', ');
       const noteDetail = [
@@ -626,7 +657,7 @@ export default function CashierPesanan() {
       if (itemsError) throw itemsError;
 
       await deductInventory();
-      localStorage.removeItem('cashier_cart');
+      localStorage.removeItem(`cashier_cart_${ownerId}`);
 
       const formattedDateTime = now.toLocaleString('id-ID', {
         day: '2-digit',

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Eye, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import CashierBottomNav from './CashierBottomNav';
 
 export default function CashierDiskon() {
@@ -19,31 +20,7 @@ export default function CashierDiskon() {
   };
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('kasir');
   }, []);
 
   const fetchDiscounts = useCallback(async () => {

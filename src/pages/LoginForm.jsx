@@ -1,19 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
+import { getProfileForAuthUser } from '../ownerContext';
 import {
   canAccessOwnerDashboard,
   hasActivePaidSubscription,
   isTrialExpired,
 } from '../subscriptionAccess';
-
-async function hashPassword(plainPassword) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(plainPassword);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 function LoginForm() {
   const navigate = useNavigate();
@@ -22,6 +15,31 @@ function LoginForm() {
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+
+  const authenticateLegacyAccount = async (identifier, plainPassword, authError) => {
+    const { data: result, error } = await supabase.functions.invoke('auth-login', {
+      body: { identifier, password: plainPassword },
+    });
+    if (error) {
+      if (authError) throw authError;
+      throw error;
+    }
+    if (!result?.session?.access_token || !result.session.refresh_token) {
+      throw new Error('Layanan login tidak mengembalikan sesi yang valid.');
+    }
+
+    const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+      access_token: result.session.access_token,
+      refresh_token: result.session.refresh_token,
+    });
+    if (sessionError) throw sessionError;
+    const authUserId = sessionData.session?.user?.id;
+    if (!authUserId) throw new Error('Sesi Supabase Auth tidak dapat dibuat.');
+
+    const profile = await getProfileForAuthUser(authUserId);
+    if (!profile) throw new Error('Profil aplikasi belum tersedia untuk akun ini.');
+    return profile;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -34,99 +52,30 @@ function LoginForm() {
     try {
       const cleanUsername = username.trim();
       let data;
-      let authSessionEstablished = false;
-      let authSignInAttempted = false;
 
       if (cleanUsername.includes('@')) {
         const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
           email: cleanUsername,
           password,
         });
-        authSignInAttempted = true;
 
         if (!authError && authData.user?.id) {
-          const { data: profile, error: profileError } = await supabase
-            .from('profiles')
-            .select('id, role, username, full_name, email, phone, owner_id, subscription_status, subscription_plan, trial_ends_at')
-            .eq('id', authData.user.id)
-            .maybeSingle();
-          if (profileError) {
-            throw new Error('Login Auth berhasil, tetapi profil akun tidak dapat dibaca: ' + profileError.message);
-          }
+          const profile = await getProfileForAuthUser(authData.user.id);
           if (!profile) {
-            throw new Error('Login Auth berhasil, tetapi profil aplikasi belum tersedia untuk akun ini.');
+            data = await authenticateLegacyAccount(cleanUsername, password);
+          } else {
+            data = profile;
           }
-
-          data = profile;
-          authSessionEstablished = true;
         } else {
-          const hashedInputPassword = await hashPassword(password);
-          const { data: legacyProfile, error: profileError } = await supabase
-            .from('profiles')
-            .select('*')
-            .ilike('email', cleanUsername)
-            .eq('password', hashedInputPassword)
-            .maybeSingle();
-
-          if (profileError) {
-            throw new Error('Gagal memeriksa akun lama: ' + profileError.message);
-          }
-          if (!legacyProfile) {
-            throw authError || new Error('Username atau kata sandi salah!');
-          }
-
-          data = legacyProfile;
+          data = await authenticateLegacyAccount(cleanUsername, password, authError);
         }
       } else {
-        const hashedInputPassword = await hashPassword(password);
-        const { data: legacyProfile, error: profileError } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('username', cleanUsername)
-          .eq('password', hashedInputPassword)
-          .maybeSingle();
-
-        if (profileError) {
-          throw new Error('Gagal memeriksa akun lama: ' + profileError.message);
-        }
-        if (!legacyProfile) {
-          throw new Error('Username atau kata sandi salah!');
-        }
-
-        data = legacyProfile;
+        data = await authenticateLegacyAccount(cleanUsername, password);
       }
 
       const normalizedRole = String(data.role || '').trim().toLowerCase();
       if (!['owner', 'admin', 'kasir'].includes(normalizedRole)) {
         throw new Error('Peran akun ini tidak memiliki akses untuk masuk ke aplikasi.');
-      }
-
-      if (!authSessionEstablished && data.email) {
-        let authData;
-        let authError;
-        if (!authSignInAttempted) {
-          const result = await supabase.auth.signInWithPassword({
-            email: data.email,
-            password,
-          });
-          authData = result.data;
-          authError = result.error;
-        }
-
-        authSessionEstablished = !authError && authData?.user?.id === data.id;
-        if (!authSessionEstablished) {
-          const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-          if (sessionError) throw sessionError;
-          if (sessionData.session) {
-            const { error: signOutError } = await supabase.auth.signOut();
-            if (signOutError) throw signOutError;
-          }
-          console.warn(
-            'Kredensial profil valid, tetapi sesi Supabase Auth tidak tersedia; menggunakan kompatibilitas login lama.'
-          );
-        }
-      } else if (!authSessionEstablished) {
-        console.warn('Akun lama tidak memiliki email; sesi Supabase Auth tidak dapat dibuat.');
       }
 
       const displayName = data.full_name || data.nama || data.username;
@@ -157,7 +106,11 @@ function LoginForm() {
       localStorage.setItem('nama_lengkap', displayName);
       if (data.email) localStorage.setItem('user_email', data.email);
       if (data.phone) localStorage.setItem('user_phone', data.phone);
-      if (data.owner_id) localStorage.setItem('owner_id', data.owner_id);
+      if (data.owner_id) {
+        localStorage.setItem('owner_id', data.owner_id);
+      } else {
+        localStorage.removeItem('owner_id');
+      }
 
       if (normalizedRole === 'owner' && !canAccessOwnerDashboard(data)) {
         if (isTrialExpired(data) && !hasActivePaidSubscription(data)) {

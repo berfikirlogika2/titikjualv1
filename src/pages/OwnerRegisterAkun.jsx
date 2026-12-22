@@ -2,21 +2,13 @@ import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, KeyRound, Copy, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getProfileForAuthUser } from '../ownerContext';
 import OwnerBottomNav from './OwnerBottomNav';
-
-// Fungsi helper hash password aman
-async function hashPassword(plainPassword) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(plainPassword);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 const generateCredentialsFromName = (name) => {
   const cleanName = name.toLowerCase().replace(/[^a-z]/g, '').slice(0, 8);
   return cleanName
-    ? { username: `${cleanName}${Math.floor(10 + Math.random() * 90)}`, password: `${cleanName}123` }
+    ? { username: `${cleanName}${Math.floor(10 + Math.random() * 90)}`, password: `${cleanName}12345` }
     : { username: '', password: '' };
 };
 
@@ -36,12 +28,6 @@ export default function OwnerRegisterAkun() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [toast, setToast] = useState(null);
-
-  const getOwnerId = () => {
-    const activeOwner = location.state?.ownerId || localStorage.getItem('owner_id');
-    if (!activeOwner) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-    return activeOwner;
-  };
 
   const handleNameChange = (val) => {
     setNama(val);
@@ -71,23 +57,15 @@ export default function OwnerRegisterAkun() {
 
     setIsSubmitting(true);
     try {
-      const currentOwnerId = getOwnerId();
-      
-      // Ubah password buatan user menjadi bentuk hash aman di database
-      const securePassword = await hashPassword(password);
       let ownerSubscription = {};
       if (accountRole === 'owner') {
-        const currentOwnerUserId =
-          localStorage.getItem('user_id') || localStorage.getItem('active_user_id');
-        if (!currentOwnerUserId) {
-          throw new Error('Identitas akun owner saat ini tidak ditemukan.');
-        }
-        const { data: currentOwnerProfile, error: ownerProfileError } = await supabase
-          .from('profiles')
-          .select('subscription_plan, subscription_status, trial_ends_at, billing_cycle')
-          .eq('id', currentOwnerUserId)
-          .maybeSingle();
-        if (ownerProfileError) throw ownerProfileError;
+        const {
+          data: { user: currentOwnerUser },
+          error: currentOwnerError,
+        } = await supabase.auth.getUser();
+        if (currentOwnerError) throw currentOwnerError;
+        if (!currentOwnerUser) throw new Error('Identitas akun owner saat ini tidak ditemukan.');
+        const currentOwnerProfile = await getProfileForAuthUser(currentOwnerUser.id);
         if (!currentOwnerProfile) throw new Error('Profil owner saat ini tidak ditemukan.');
         ownerSubscription = {
           subscription_plan: currentOwnerProfile.subscription_plan,
@@ -106,14 +84,11 @@ export default function OwnerRegisterAkun() {
       };
 
       const corePayload = {
-        id: crypto.randomUUID(), // Menggunakan UUID valid sesuai tipe data kolom id di Supabase
-        owner_id: currentOwnerId, // Format teks: owner_id konsisten milik toko aktif
         full_name: cleanNama,
         username: cleanUsername,
         email: cleanEmail,
         phone: cleanTelepon,
         role: accountRole,
-        password: securePassword, // Tersimpan ter-hash tidak terbaca di database
         ...ownerSubscription,
         subscription_plan: ownerSubscription.subscription_plan || 'free_trial',
         billing_cycle: ownerSubscription.billing_cycle || 'monthly',
@@ -135,13 +110,15 @@ export default function OwnerRegisterAkun() {
         kontak_darurat: staffData.kontak_darurat || '',
       };
 
-      const { error } = await supabase.from('profiles').insert([payload]);
-
-      if (error) {
-        console.warn('Profil akun dibuat tanpa kolom biodata staf tambahan:', error);
-        const { error: coreError } = await supabase.from('profiles').insert([corePayload]);
-        if (coreError) throw coreError;
+      const { data: createdAccount, error: createAccountError } = await supabase.functions.invoke(
+        'create-staff-account',
+        { body: { profile: payload, password } }
+      );
+      if (createAccountError) throw createAccountError;
+      if (!createdAccount?.profileId) {
+        throw new Error('Layanan tidak mengembalikan identitas profil akun baru.');
       }
+      const createdProfileId = createdAccount.profileId;
 
       if (routeState.staffData) {
         try {
@@ -152,8 +129,8 @@ export default function OwnerRegisterAkun() {
             ...commissionSettings,
             gajiPokok: Number(staffData.gaji_pokok) || 0,
           };
-          overrides[corePayload.id] = {
-            ...(overrides[corePayload.id] || {}),
+          overrides[createdProfileId] = {
+            ...(overrides[createdProfileId] || {}),
             ...override,
           };
           overrides[nama.trim().toLowerCase()] = {

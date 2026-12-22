@@ -276,6 +276,8 @@ export default function OwnerAkun() {
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw error;
+      const { error: legacyCredentialError } = await supabase.rpc('clear_legacy_login_credential');
+      if (legacyCredentialError) throw legacyCredentialError;
 
       setNewPassword('');
       setConfirmPassword('');

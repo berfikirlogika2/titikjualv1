@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { LoaderCircle } from 'lucide-react';
 import { supabase } from './supabaseClient';
+import { getProfileForAuthUser } from './ownerContext';
 import {
   canAccessOwnerDashboard,
   hasActivePaidSubscription,
@@ -22,37 +23,38 @@ export default function RequireRole({ role }) {
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
 
-        let profileId;
-        if (sessionData.session) {
-          const {
-            data: { user },
-            error: userError,
-          } = await supabase.auth.getUser();
-          if (userError) throw userError;
-          if (!user || user.id !== sessionData.session.user.id) {
-            if (active) setAccess({ status: 'denied', message: '', key: accessKey });
-            return;
-          }
-          profileId = user.id;
-        } else {
-          profileId = localStorage.getItem('user_id') || localStorage.getItem('active_user_id');
-        }
-
-        if (!profileId) {
+        if (!sessionData.session?.user?.id) {
           if (active) setAccess({ status: 'denied', message: '', key: accessKey });
           return;
         }
 
-        const { data: profile, error: profileError } = await supabase
-          .from('profiles')
-          .select('id, role, owner_id, email, full_name, username, subscription_plan, subscription_status, trial_ends_at')
-          .eq('id', profileId)
-          .maybeSingle();
-        if (profileError) throw profileError;
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (!user || user.id !== sessionData.session.user.id) {
+          if (active) setAccess({ status: 'denied', message: '', key: accessKey });
+          return;
+        }
+
+        const profile = await getProfileForAuthUser(user.id);
 
         const profileRole = String(profile?.role || '').trim().toLowerCase();
         if (!profile || profileRole !== role) {
           if (active) setAccess({ status: 'denied', message: '', key: accessKey });
+          return;
+        }
+
+        const ownerId = String(profile.owner_id || (profileRole === 'owner' ? profile.id : '')).trim();
+        if (!ownerId) {
+          if (active) {
+            setAccess({
+              status: 'error',
+              message: 'Identitas toko pada profil pengguna tidak ditemukan.',
+              key: accessKey,
+            });
+          }
           return;
         }
 
@@ -79,7 +81,7 @@ export default function RequireRole({ role }) {
 
         localStorage.setItem('user_id', profile.id);
         localStorage.setItem('user_role', profileRole);
-        if (profile.owner_id) localStorage.setItem('owner_id', profile.owner_id);
+        localStorage.setItem('owner_id', ownerId);
         if (profile.email) localStorage.setItem('user_email', profile.email);
         if (profile.full_name || profile.username) {
           localStorage.setItem('nama_lengkap', profile.full_name || profile.username);

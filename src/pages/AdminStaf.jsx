@@ -15,6 +15,7 @@ import {
   Search,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
 const getInitials = (name) => {
@@ -45,31 +46,7 @@ export default function AdminStaf() {
   const [formKontakDarurat, setFormKontakDarurat] = useState('');
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('admin');
   }, []);
 
   const fetchEmployees = useCallback(async () => {
@@ -149,7 +126,11 @@ export default function AdminStaf() {
       };
 
       if (editingEmp) {
-        const { error } = await supabase.from('profiles').update(payload).eq('id', editingEmp.id);
+        const { error } = await supabase
+          .from('profiles')
+          .update(payload)
+          .eq('id', editingEmp.id)
+          .eq('owner_id', ownerId);
         if (error) throw error;
         alert('Biodata karyawan berhasil diperbarui!');
       } else {
@@ -179,7 +160,12 @@ export default function AdminStaf() {
     }
     if (!window.confirm(`Hapus data karyawan "${emp.full_name || emp.username}"?`)) return;
     try {
-      const { error } = await supabase.from('profiles').delete().eq('id', emp.id);
+      const ownerId = await getActiveOwnerId();
+      const { error } = await supabase
+        .from('profiles')
+        .delete()
+        .eq('id', emp.id)
+        .eq('owner_id', ownerId);
       if (error) throw error;
       setEmployees((prev) => prev.filter((item) => item.id !== emp.id));
     } catch (err) {

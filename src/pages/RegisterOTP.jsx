@@ -179,6 +179,7 @@ function RegisterOTP() {
 
       const profilePayload = {
         id: profileUserId,
+        auth_user_id: profileUserId,
         owner_id: registration.owner_id,
         full_name: registration.full_name,
         username: registration.username,

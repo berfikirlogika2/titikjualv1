@@ -13,6 +13,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
 const formatRupiah = (val) => {
@@ -47,15 +48,13 @@ export default function AdminBahan() {
   const [kategoriError, setKategoriError] = useState('');
 
   const getOwnerId = useCallback(() => {
-    const ownerId = localStorage.getItem('owner_id');
-    if (!ownerId?.trim()) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-    return ownerId.trim();
+    return resolveActiveOwnerId('admin');
   }, []);
 
   const fetchKategori = useCallback(async () => {
     setKategoriError('');
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
       const { data, error } = await supabase
         .from('ingredient_categories')
         .select('*')
@@ -83,7 +82,7 @@ export default function AdminBahan() {
     setLoadingBahan(true);
     setBahanError('');
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
       const { data, error } = await supabase
         .from('ingredients')
         .select('*')
@@ -167,7 +166,7 @@ export default function AdminBahan() {
     if (!formKategoriBaru.trim() || daftarKategori.includes(formKategoriBaru)) return;
 
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
       const { error } = await supabase
         .from('ingredient_categories')
         .insert([{ owner_id: currentOwnerId, nama_kategori: formKategoriBaru.trim() }]);
@@ -189,7 +188,7 @@ export default function AdminBahan() {
     if (daftarKategori.length <= 1) return alert('Minimal harus ada 1 kategori!');
     if (window.confirm(`Hapus kategori ${kat}?`)) {
       try {
-        const currentOwnerId = getOwnerId();
+        const currentOwnerId = await getOwnerId();
         const { error } = await supabase
           .from('ingredient_categories')
           .delete()
@@ -216,7 +215,7 @@ export default function AdminBahan() {
 
     setIsSubmitting(true);
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
 
       let finalStok = parseFloat(formStok) || 0;
       let finalHargaBeli = parseRupiah(formHargaBeli);
@@ -275,7 +274,7 @@ export default function AdminBahan() {
   const handleDeleteBahan = async (id) => {
     if (window.confirm('Hapus item bahan baku ini dari database?')) {
       try {
-        const currentOwnerId = getOwnerId();
+        const currentOwnerId = await getOwnerId();
         const { error } = await supabase
           .from('ingredients')
           .delete()

@@ -11,6 +11,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import {
+  getActiveOwnerId as resolveActiveOwnerId,
+  getProfileForAuthUser,
+} from '../ownerContext';
 import CashierBottomNav from './CashierBottomNav';
 
 export default function CashierTransaksi() {
@@ -44,31 +48,7 @@ export default function CashierTransaksi() {
   const [submittingExpense, setSubmittingExpense] = useState(false);
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('kasir');
   }, []);
 
   const formatRupiahInput = (value) => {
@@ -112,11 +92,7 @@ export default function CashierTransaksi() {
       } = await supabase.auth.getSession();
 
       if (session?.user) {
-        const { data: profileData } = await supabase
-          .from('profiles')
-          .select('full_name, role')
-          .eq('id', session.user.id)
-          .maybeSingle();
+        const profileData = await getProfileForAuthUser(session.user.id);
 
         currentName =
           profileData?.full_name ||
@@ -267,6 +243,7 @@ export default function CashierTransaksi() {
     const difference = physicalCash - expected;
 
     try {
+      const ownerId = await getActiveOwnerId();
       const { error } = await supabase
         .from('cashier_shifts')
         .update({
@@ -282,7 +259,8 @@ export default function CashierTransaksi() {
               ? `Lebih Rp ${difference.toLocaleString('id-ID')}`
               : `Kurang Rp ${Math.abs(difference).toLocaleString('id-ID')}`,
         })
-        .eq('id', currentShift.id);
+        .eq('id', currentShift.id)
+        .eq('owner_id', ownerId);
 
       if (error) throw error;
 

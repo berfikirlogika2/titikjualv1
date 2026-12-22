@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, RefreshCw, X } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import CashierBottomNav from './CashierBottomNav';
 
 const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
@@ -87,31 +88,7 @@ export default function CashierStok() {
   };
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('kasir');
   }, []);
 
   const fetchInventory = useCallback(async () => {
@@ -200,11 +177,13 @@ export default function CashierStok() {
     if (!target) return;
 
     try {
+      const ownerId = await getActiveOwnerId();
       const updatedStock = target.stockNum + qty;
       const { error } = await supabase
         .from('products')
         .update({ stok_manual: updatedStock })
-        .eq('id', target.id);
+        .eq('id', target.id)
+        .eq('owner_id', ownerId);
 
       if (error) throw error;
 
@@ -230,11 +209,13 @@ export default function CashierStok() {
     if (!target) return;
 
     try {
+      const ownerId = await getActiveOwnerId();
       const updatedStock = Number((target.stockNum + qty).toFixed(4));
       const { error } = await supabase
         .from('ingredients')
         .update({ stok: updatedStock })
-        .eq('id', target.id);
+        .eq('id', target.id)
+        .eq('owner_id', ownerId);
 
       if (error) throw error;
 

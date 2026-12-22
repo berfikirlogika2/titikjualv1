@@ -19,37 +19,8 @@ import {
   ReceiptText,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId, getProfileForAuthUser } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
-
-const getActiveOwnerId = async () => {
-  const localId = localStorage.getItem('owner_id');
-  if (localId && localId.trim() !== '') return localId;
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (session?.user) {
-    const metaOwner = session.user.user_metadata?.owner_id;
-    if (metaOwner) {
-      localStorage.setItem('owner_id', metaOwner);
-      return metaOwner;
-    }
-
-    const { data: prof } = await supabase
-      .from('profiles')
-      .select('owner_id')
-      .eq('id', session.user.id)
-      .maybeSingle();
-
-    if (prof?.owner_id) {
-      localStorage.setItem('owner_id', prof.owner_id);
-      return prof.owner_id;
-    }
-  }
-
-  throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-};
 
 const getInitials = (name) => {
   if (!name) return 'AD';
@@ -95,11 +66,7 @@ export default function AdminDashboard() {
     } = await supabase.auth.getSession();
 
     if (session?.user) {
-      const { data: currentProf } = await supabase
-        .from('profiles')
-        .select('full_name, username, role')
-        .eq('id', session.user.id)
-        .maybeSingle();
+      const currentProf = await getProfileForAuthUser(session.user.id);
 
       if (String(currentProf?.role || '').toLowerCase() === 'admin') {
         return currentProf.full_name || currentProf.username || 'Admin Outlet';
@@ -128,7 +95,7 @@ export default function AdminDashboard() {
   const loadDashboardAll = useCallback(async () => {
     setLoading(true);
     try {
-      const currentOwnerId = await getActiveOwnerId();
+      const currentOwnerId = await getActiveOwnerId('admin');
       const resolvedAdminName = await resolveAdminIdentity(currentOwnerId);
       localStorage.setItem(`admin_name_${currentOwnerId}`, resolvedAdminName);
 

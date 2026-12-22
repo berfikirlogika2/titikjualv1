@@ -2,7 +2,11 @@
 
 ## Supabase migrations
 
-Run the SQL migrations in `supabase/migrations` against the project database. They add the `image_url` and `satuan` columns to products and the owner-scoped product category table, and send a PostgREST schema-cache reload notification. If the API still reports missing schema objects after applying them, reload the schema cache from the Supabase project dashboard or run `NOTIFY pgrst, 'reload schema';` in the SQL editor.
+Run the SQL migrations in `supabase/migrations` against the project database. They add product fields, owner-scoped categories, and the `profiles`/legacy-login security setup. Apply migrations before deploying the Edge Functions so legacy credentials have been moved and `auth_user_id` is available.
+
+Deploy `auth-login` and `create-staff-account` with the Supabase CLI. The login function is public by design but validates credentials server-side, rate-limits legacy login attempts, and returns a Supabase Auth session; `create-staff-account` requires an owner session. Supabase Edge Function secrets (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`) must be configured by the project and must never be added to client code.
+
+If the API reports missing schema objects after applying migrations, reload the schema cache from the Supabase project dashboard or run `NOTIFY pgrst, 'reload schema';` in the SQL editor.
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

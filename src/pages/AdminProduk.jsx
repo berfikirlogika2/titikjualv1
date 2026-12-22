@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
 const formatRupiah = (val) => {
@@ -44,31 +45,7 @@ export default function AdminProduk() {
   const [formResep, setFormResep] = useState([]);
 
   const getActiveOwnerId = useCallback(async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
+    return resolveActiveOwnerId('admin');
   }, []);
 
   const fetchData = useCallback(async () => {
@@ -164,7 +141,11 @@ export default function AdminProduk() {
       };
 
       if (editingProd) {
-        const { error } = await supabase.from('products').update(payload).eq('id', editingProd.id);
+        const { error } = await supabase
+          .from('products')
+          .update(payload)
+          .eq('id', editingProd.id)
+          .eq('owner_id', ownerId);
         if (error) throw error;
         alert('Produk berhasil diperbarui!');
       } else {
@@ -185,7 +166,12 @@ export default function AdminProduk() {
   const handleDeleteProduct = async (id) => {
     if (!window.confirm('Hapus produk ini dari katalog?')) return;
     try {
-      const { error } = await supabase.from('products').delete().eq('id', id);
+      const ownerId = await getActiveOwnerId();
+      const { error } = await supabase
+        .from('products')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', ownerId);
       if (error) throw error;
       setProducts((prev) => prev.filter((p) => p.id !== id));
     } catch (err) {

@@ -13,6 +13,7 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId as resolveActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
 const formatRupiah = (val) => {
@@ -55,15 +56,13 @@ export default function AdminDiskon() {
   const [formTglSelesai, setFormTglSelesai] = useState('');
 
   const getOwnerId = useCallback(() => {
-    const ownerId = localStorage.getItem('owner_id');
-    if (!ownerId) throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-    return ownerId;
+    return resolveActiveOwnerId('admin');
   }, []);
 
   const fetchDiskon = useCallback(async () => {
     setLoading(true);
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
       const { data, error } = await supabase
         .from('discounts')
         .select('*')
@@ -120,7 +119,7 @@ export default function AdminDiskon() {
 
     setIsSubmitting(true);
     try {
-      const currentOwnerId = getOwnerId();
+      const currentOwnerId = await getOwnerId();
 
       let periodeText = 'Berlaku Seterusnya';
       if (formTglMulai && formTglSelesai) {
@@ -144,7 +143,11 @@ export default function AdminDiskon() {
       };
 
       if (editingId) {
-        const { error } = await supabase.from('discounts').update(payload).eq('id', editingId);
+        const { error } = await supabase
+          .from('discounts')
+          .update(payload)
+          .eq('id', editingId)
+          .eq('owner_id', currentOwnerId);
         if (error) throw error;
         alert('Voucher diskon berhasil diperbarui!');
       } else {
@@ -166,7 +169,12 @@ export default function AdminDiskon() {
   const handleDeleteDiskon = async (id) => {
     if (window.confirm('Hapus voucher diskon ini dari database?')) {
       try {
-        const { error } = await supabase.from('discounts').delete().eq('id', id);
+        const currentOwnerId = await getOwnerId();
+        const { error } = await supabase
+          .from('discounts')
+          .delete()
+          .eq('id', id)
+          .eq('owner_id', currentOwnerId);
         if (error) throw error;
         setDiskonList(diskonList.filter((d) => d.id !== id));
       } catch (err) {

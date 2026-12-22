@@ -2,15 +2,8 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, LogOut, Lock, Save } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId, getProfileForAuthUser } from '../ownerContext';
 import CashierBottomNav from './CashierBottomNav';
-
-async function hashPassword(plainPassword) {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(plainPassword);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 export default function CashierPengaturan() {
   const navigate = useNavigate();
@@ -37,31 +30,17 @@ export default function CashierPengaturan() {
     const fetchProfile = async () => {
       setLoading(true);
       try {
-        const storedUserId = localStorage.getItem('user_id');
+        const ownerId = await getActiveOwnerId('kasir');
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         const storedUsername = localStorage.getItem('username');
-        let dbProfile = null;
-
-        // 1. Cari di tabel profiles berdasarkan user_id dari LoginForm
-        if (storedUserId) {
-          const { data } = await supabase.from('profiles').select('*').eq('id', storedUserId).maybeSingle();
-          if (data) dbProfile = data;
+        if (!session?.user?.id) {
+          throw new Error('Sesi Supabase Auth tidak ditemukan. Silakan masuk kembali.');
         }
-
-        // 2. Fallback berdasarkan username
-        if (!dbProfile && storedUsername) {
-          const { data } = await supabase.from('profiles').select('*').eq('username', storedUsername).maybeSingle();
-          if (data) dbProfile = data;
-        }
-
-        // 3. Fallback ke sesi Supabase Auth jika ada
-        if (!dbProfile) {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          if (session?.user) {
-            const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
-            if (data) dbProfile = data;
-          }
+        const dbProfile = await getProfileForAuthUser(session.user.id);
+        if (!dbProfile || String(dbProfile.owner_id) !== ownerId) {
+          throw new Error('Profil kasir tidak sesuai dengan toko aktif.');
         }
 
         if (dbProfile) {
@@ -104,11 +83,21 @@ export default function CashierPengaturan() {
         phone: profile.phone.trim(),
       };
 
+      const ownerId = await getActiveOwnerId('kasir');
       if (targetId) {
-        const { error } = await supabase.from('profiles').update(updatePayload).eq('id', targetId);
+        const { error } = await supabase
+          .from('profiles')
+          .update(updatePayload)
+          .eq('id', targetId)
+          .eq('owner_id', ownerId);
         if (error) throw error;
       } else if (targetUsername) {
-        const { error } = await supabase.from('profiles').update(updatePayload).eq('username', targetUsername);
+        const { error } = await supabase
+          .from('profiles')
+          .update(updatePayload)
+          .eq('username', targetUsername)
+          .eq('owner_id', ownerId)
+          .ilike('role', 'kasir');
         if (error) throw error;
       }
 
@@ -137,31 +126,16 @@ export default function CashierPengaturan() {
     }
 
     try {
-      const hashedNewPassword = await hashPassword(passwords.newPass);
-      const targetId = profileId || localStorage.getItem('user_id');
-      const targetUsername = localStorage.getItem('username');
-
-      if (targetId) {
-        const { error } = await supabase
-          .from('profiles')
-          .update({ password: hashedNewPassword })
-          .eq('id', targetId);
-        if (error) throw error;
-      } else if (targetUsername) {
-        const { error } = await supabase
-          .from('profiles')
-          .update({ password: hashedNewPassword })
-          .eq('username', targetUsername);
-        if (error) throw error;
+      await getActiveOwnerId('kasir');
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session?.user) {
+        throw new Error('Sesi Supabase Auth tidak ditemukan. Silakan masuk kembali.');
       }
-
-      // Jika ada sesi Supabase Auth aktif, ikut perbarui
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session?.user) {
-        await supabase.auth.updateUser({ password: passwords.newPass });
-      }
+      const { error } = await supabase.auth.updateUser({ password: passwords.newPass });
+      if (error) throw error;
+      const { error: legacyCredentialError } = await supabase.rpc('clear_legacy_login_credential');
+      if (legacyCredentialError) throw legacyCredentialError;
 
       alert('Kata sandi berhasil diperbarui! Gunakan sandi baru saat login berikutnya.');
       setPasswords({ newPass: '', confirmPass: '' });

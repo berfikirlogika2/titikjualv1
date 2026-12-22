@@ -12,35 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId, getProfileForAuthUser } from '../ownerContext';
 import CashierBottomNav from './CashierBottomNav';
-
-const getActiveOwnerId = async () => {
-  const localId = localStorage.getItem('owner_id');
-  if (localId && localId.trim() !== '') return localId;
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-
-  if (session?.user) {
-    const metaOwner = session.user.user_metadata?.owner_id;
-    if (metaOwner) {
-      localStorage.setItem('owner_id', metaOwner);
-      return metaOwner;
-    }
-    const { data: prof } = await supabase
-      .from('profiles')
-      .select('owner_id, full_name, role')
-      .eq('id', session.user.id)
-      .maybeSingle();
-
-    if (prof?.owner_id) {
-      localStorage.setItem('owner_id', prof.owner_id);
-      return prof.owner_id;
-    }
-  }
-  throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-};
 
 const getProductInitials = (name) => {
   if (!name) return 'PR';
@@ -122,14 +95,8 @@ export default function CashierDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Semua');
 
-  const [cart, setCart] = useState(() => {
-    try {
-      const saved = localStorage.getItem('cashier_cart');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [cart, setCart] = useState([]);
+  const [cartOwnerId, setCartOwnerId] = useState('');
   const [showMobileCart, setShowMobileCart] = useState(false);
 
   const [variantModalProduct, setVariantModalProduct] = useState(null);
@@ -141,8 +108,10 @@ export default function CashierDashboard() {
   });
 
   useEffect(() => {
-    localStorage.setItem('cashier_cart', JSON.stringify(cart));
-  }, [cart]);
+    if (cartOwnerId) {
+      localStorage.setItem(`cashier_cart_${cartOwnerId}`, JSON.stringify(cart));
+    }
+  }, [cart, cartOwnerId]);
 
   const resolveCashierIdentity = useCallback(async (currentOwnerId) => {
     const storedRole = String(localStorage.getItem('user_role') || '').toLowerCase();
@@ -155,11 +124,7 @@ export default function CashierDashboard() {
     } = await supabase.auth.getSession();
 
     if (session?.user) {
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('full_name, username, role')
-        .eq('id', session.user.id)
-        .maybeSingle();
+      const prof = await getProfileForAuthUser(session.user.id);
 
       if (prof?.full_name || prof?.username) {
         return prof.full_name || prof.username;
@@ -172,7 +137,16 @@ export default function CashierDashboard() {
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
-      const currentOwnerId = await getActiveOwnerId();
+      const currentOwnerId = await getActiveOwnerId('kasir');
+      let savedCart = [];
+      try {
+        savedCart = JSON.parse(localStorage.getItem(`cashier_cart_${currentOwnerId}`) || '[]');
+        if (!Array.isArray(savedCart)) savedCart = [];
+      } catch {
+        savedCart = [];
+      }
+      setCart(savedCart);
+      setCartOwnerId(currentOwnerId);
       const resolvedName = await resolveCashierIdentity(currentOwnerId);
       localStorage.setItem(`cashier_name_${currentOwnerId}`, resolvedName);
 

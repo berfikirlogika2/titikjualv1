@@ -9,6 +9,7 @@ import {
   ReceiptText,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { getActiveOwnerId } from '../ownerContext';
 import AdminBottomNav from './AdminBottomNav';
 
 const isOutflowType = (typeVal) => {
@@ -78,39 +79,11 @@ export default function AdminTransaksi() {
   const [typeFilter, setTypeFilter] = useState('SEMUA'); // SEMUA | MASUK | KELUAR
   const [searchQuery, setSearchQuery] = useState('');
 
-  const getActiveOwnerId = async () => {
-    const localId = localStorage.getItem('owner_id');
-    if (localId && localId.trim() !== '') return localId;
-
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      const metaOwner = session.user.user_metadata?.owner_id;
-      if (metaOwner) {
-        localStorage.setItem('owner_id', metaOwner);
-        return metaOwner;
-      }
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('owner_id')
-        .eq('id', session.user.id)
-        .maybeSingle();
-
-      if (prof?.owner_id) {
-        localStorage.setItem('owner_id', prof.owner_id);
-        return prof.owner_id;
-      }
-    }
-    throw new Error('Identitas toko tidak ditemukan. Silakan masuk kembali.');
-  };
-
   useEffect(() => {
     const loadData = async () => {
       setLoading(true);
       try {
-        const ownerId = await getActiveOwnerId();
+        const ownerId = await getActiveOwnerId('admin');
         const [{ data: txData }, { data: payoutData }, { data: profData }] = await Promise.all([
           supabase
             .from('transactions')

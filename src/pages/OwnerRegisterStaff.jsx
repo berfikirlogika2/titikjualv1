@@ -56,7 +56,6 @@ export default function OwnerRegisterStaff() {
         email: email,
         phone: telepon,
         role: 'staff',
-        password: 'no_login_required',    // Placeholder password (staff tidak punya akun)
         subscription_plan: 'free_trial',
         billing_cycle: 'monthly'
       };
