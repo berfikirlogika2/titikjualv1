@@ -74,6 +74,7 @@ DECLARE
   select_columns text;
   affected_rows integer;
   deduction_quantity numeric;
+  required_column record;
 BEGIN
   IF actor_owner IS NULL OR actor_role IS NULL OR actor_role NOT IN ('owner', 'admin', 'kasir') THEN
     RAISE EXCEPTION 'Sesi pengguna tidak memiliki akses untuk mencatat transaksi.';
@@ -180,10 +181,38 @@ BEGIN
       RAISE EXCEPTION 'Produk transaksi tidak ditemukan untuk toko aktif.';
     END IF;
 
-    item_payload := sale_item || jsonb_build_object(
+    item_payload := jsonb_strip_nulls(sale_item) || jsonb_build_object(
       'transaction_id', transaction_id,
-      'owner_id', actor_owner
+      'owner_id', actor_owner,
+      'invoice_no', invoice_code
     );
+
+    FOR required_column IN
+      SELECT attribute.attname
+      FROM pg_attribute AS attribute
+      WHERE attribute.attrelid = 'public.transaction_items'::regclass
+        AND attribute.attnum > 0
+        AND NOT attribute.attisdropped
+        AND attribute.attnotnull
+        AND NOT attribute.atthasdef
+        AND attribute.attgenerated = ''
+    LOOP
+      IF NULLIF(item_payload->>required_column.attname::text, '') IS NULL THEN
+        IF transaction_payload ? required_column.attname::text
+           AND jsonb_typeof(transaction_payload->required_column.attname::text)
+             IS DISTINCT FROM 'null'
+           AND NULLIF(transaction_payload->>required_column.attname::text, '') IS NOT NULL THEN
+          item_payload := item_payload || jsonb_build_object(
+            required_column.attname,
+            transaction_payload->required_column.attname::text
+          );
+        ELSE
+          RAISE EXCEPTION 'Kolom wajib transaction_items.% belum terisi.',
+            required_column.attname;
+        END IF;
+      END IF;
+    END LOOP;
+
     SELECT
       string_agg(format('%I', attribute.attname), ', ' ORDER BY attribute.attnum),
       string_agg(format('row_data.%I', attribute.attname), ', ' ORDER BY attribute.attnum)
@@ -192,6 +221,7 @@ BEGIN
     WHERE attribute.attrelid = 'public.transaction_items'::regclass
       AND attribute.attnum > 0
       AND NOT attribute.attisdropped
+      AND attribute.attgenerated = ''
       AND item_payload ? attribute.attname::text;
 
     IF insert_columns IS NULL OR NOT (item_payload ? 'transaction_id') THEN

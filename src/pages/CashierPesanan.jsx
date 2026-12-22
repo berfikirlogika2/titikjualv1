@@ -741,6 +741,7 @@ export default function CashierPesanan() {
 
       const itemRows = cart.map((item) => ({
         owner_id: ownerId,
+        invoice_no: invoiceCode,
         product_id: item.id,
         product_name: item.cartItemName || item.name,
         quantity: Number(item.qty || 1),
