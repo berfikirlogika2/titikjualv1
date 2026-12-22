@@ -70,6 +70,7 @@ DECLARE
   item_payload jsonb;
   sale_item jsonb;
   deduction jsonb;
+  transaction_item_fk_column text;
   insert_columns text;
   select_columns text;
   affected_rows integer;
@@ -164,6 +165,45 @@ BEGIN
   INTO transaction_id
   USING transaction_payload;
 
+  SELECT item_attribute.attname
+  INTO transaction_item_fk_column
+  FROM pg_constraint AS item_fk
+  JOIN pg_attribute AS item_attribute
+    ON item_attribute.attrelid = item_fk.conrelid
+   AND item_attribute.attnum = item_fk.conkey[1]
+  JOIN pg_attribute AS transaction_attribute
+    ON transaction_attribute.attrelid = item_fk.confrelid
+   AND transaction_attribute.attnum = item_fk.confkey[1]
+  WHERE item_fk.contype = 'f'
+    AND item_fk.conrelid = 'public.transaction_items'::regclass
+    AND item_fk.confrelid = 'public.transactions'::regclass
+    AND array_length(item_fk.conkey, 1) = 1
+    AND array_length(item_fk.confkey, 1) = 1
+    AND transaction_attribute.attname = 'id'
+  ORDER BY item_fk.oid
+  LIMIT 1;
+
+  IF transaction_item_fk_column IS NULL THEN
+    SELECT attribute.attname
+    INTO transaction_item_fk_column
+    FROM pg_attribute AS attribute
+    WHERE attribute.attrelid = 'public.transaction_items'::regclass
+      AND attribute.attname IN ('transaction_id', 'transaksi_id', 'id_transaksi', 'id_transaction')
+      AND attribute.attnum > 0
+      AND NOT attribute.attisdropped
+    ORDER BY CASE attribute.attname
+      WHEN 'transaction_id' THEN 1
+      WHEN 'transaksi_id' THEN 2
+      WHEN 'id_transaksi' THEN 3
+      ELSE 4
+    END
+    LIMIT 1;
+  END IF;
+
+  IF transaction_item_fk_column IS NULL THEN
+    RAISE EXCEPTION 'Kolom relasi transaksi pada transaction_items tidak ditemukan.';
+  END IF;
+
   FOR sale_item IN SELECT value FROM jsonb_array_elements(p_items)
   LOOP
     IF jsonb_typeof(sale_item) <> 'object'
@@ -182,7 +222,7 @@ BEGIN
     END IF;
 
     item_payload := jsonb_strip_nulls(sale_item) || jsonb_build_object(
-      'transaction_id', transaction_id,
+      transaction_item_fk_column, transaction_id,
       'owner_id', actor_owner,
       'invoice_no', invoice_code
     );
@@ -224,7 +264,7 @@ BEGIN
       AND attribute.attgenerated = ''
       AND item_payload ? attribute.attname::text;
 
-    IF insert_columns IS NULL OR NOT (item_payload ? 'transaction_id') THEN
+    IF insert_columns IS NULL OR NOT (item_payload ? transaction_item_fk_column) THEN
       RAISE EXCEPTION 'Skema detail transaksi tidak memiliki kolom relasi yang diperlukan.';
     END IF;
 
