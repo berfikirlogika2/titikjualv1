@@ -202,6 +202,37 @@ function RegisterOTP() {
         throw profileError;
       }
 
+      const { error: settingsError } = await supabase.from('store_settings').upsert(
+        [
+          {
+            owner_id: registration.owner_id,
+            nama_toko:
+              registration.nama_toko ||
+              verifiedUser.user_metadata?.nama_toko ||
+              registration.full_name,
+            alamat: verifiedUser.user_metadata?.alamat || '',
+            telepon: registration.phone || verifiedUser.user_metadata?.phone || '',
+            email: registration.email,
+            kategori_bisnis:
+              registration.kategori_bisnis || 'F&B (Kuliner / Cafe / Resto)',
+            wajib_buka_tutup_shift: true,
+            payment_methods: {
+              tunai: true,
+              qris: true,
+              transfer: true,
+              debitKredit: false,
+              tempo: false,
+            },
+            business_mode: 'fnb',
+            selected_template: '1',
+            footer_struk: 'Terima kasih atas kunjungan Anda!',
+            custom_texts: [],
+          },
+        ],
+        { onConflict: 'owner_id' }
+      );
+      if (settingsError) throw settingsError;
+
       localStorage.setItem('owner_id', registration.owner_id);
       localStorage.setItem('regProfileId', profileUserId);
       localStorage.setItem('regEmail', registration.email);

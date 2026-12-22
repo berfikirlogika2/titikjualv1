@@ -1,5 +1,5 @@
 import { notify } from '../notifications';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,9 +14,11 @@ import {
   Download,
   X,
   Store,
+  CreditCard,
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { getActiveOwnerId } from '../ownerContext';
+import { getEnabledPaymentMethods, resolveBusinessMode } from '../businessSettings';
 
 const OWNER_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RESTAURANT_TAX_RATE = 10;
@@ -25,6 +27,10 @@ const createInvoiceCode = () =>
   `INV-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(
     1000 + Math.random() * 9000
   )}`;
+
+const createCheckoutRequestId = () =>
+  globalThis.crypto?.randomUUID?.() ||
+  `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const resolveTaxOwnerUuid = async (ownerId) => {
   if (OWNER_UUID_REGEX.test(ownerId)) return ownerId;
@@ -57,9 +63,21 @@ const convertToWarehouseUnit = (qty, recipeUnit, warehouseUnit) => {
   return q;
 };
 
-// Render Struk Thermal menjadi File Gambar PNG Resolusi Tinggi via HTML5 Canvas
-const generateReceiptImageFile = (invoice, storeInfo) =>
+const loadReceiptLogo = (src) =>
   new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Logo struk tidak dapat dimuat.'));
+    image.src = src;
+  });
+
+// Render Struk Thermal menjadi File Gambar PNG Resolusi Tinggi via HTML5 Canvas
+const generateReceiptImageFile = async (invoice, storeInfo) => {
+  const logoImage = storeInfo.logoUrl
+    ? await loadReceiptLogo(storeInfo.logoUrl).catch(() => null)
+    : null;
+
+  return new Promise((resolve, reject) => {
     try {
       const formatRp = (val) => Number(val || 0).toLocaleString('id-ID');
       const scale = 2; // Retina crisp quality
@@ -91,16 +109,24 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
 
       mCtx.font = '11px monospace';
       const addressLines = storeInfo.address ? wrapText(mCtx, storeInfo.address, contentWidth) : [];
+      const emailLines = storeInfo.email ? wrapText(mCtx, storeInfo.email, contentWidth) : [];
       const footerLines = wrapText(mCtx, storeInfo.footerNote || 'Terima kasih atas kunjungan Anda!', contentWidth);
+      const customTextLines = (storeInfo.customTexts || []).flatMap((text) =>
+        wrapText(mCtx, text, contentWidth)
+      );
+      const logoHeight = logoImage ? (storeInfo.template === '2' ? 58 : 38) : 0;
 
       let totalHeight = 36; // Top padding
+      totalHeight += logoHeight ? logoHeight + 8 : 0;
       totalHeight += 24; // Nama Toko
       totalHeight += addressLines.length * 15;
       if (storeInfo.phone) totalHeight += 16;
+      totalHeight += emailLines.length * 15;
       totalHeight += 20; // Divider 1
 
       // Info transaksi
       totalHeight += 18 * 4; // No Struk, Waktu, Kasir, Tipe
+      if (storeInfo.template === '4' && invoice.shiftLabel) totalHeight += 18;
       if (invoice.memberName) totalHeight += 18;
       if (invoice.tableOrNote) totalHeight += 18;
       totalHeight += 18; // Divider 2
@@ -131,7 +157,7 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       totalHeight += 20; // Divider 4
 
       // Footer
-      totalHeight += footerLines.length * 15 + 34;
+      totalHeight += (customTextLines.length + footerLines.length) * 15 + 34;
 
       // 2. Gambar struk ke kanvas utama
       const canvas = document.createElement('canvas');
@@ -175,6 +201,17 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       // Header Toko
       ctx.textAlign = 'center';
       ctx.fillStyle = '#0F172A';
+      if (logoImage) {
+        const maxLogoWidth = storeInfo.template === '2' ? 180 : 110;
+        const maxLogoHeight = logoHeight;
+        const imageScale = Math.min(maxLogoWidth / logoImage.width, maxLogoHeight / logoImage.height);
+        const imageWidth = logoImage.width * imageScale;
+        const imageHeight = logoImage.height * imageScale;
+        ctx.globalAlpha = storeInfo.template === '3' ? 0.35 : 1;
+        ctx.drawImage(logoImage, (width - imageWidth) / 2, y - 18, imageWidth, imageHeight);
+        ctx.globalAlpha = 1;
+        y += logoHeight + 4;
+      }
       ctx.font = 'bold 16px monospace';
       ctx.fillText((storeInfo.name || 'HISABA POS').toUpperCase(), width / 2, y);
       y += 18;
@@ -188,6 +225,10 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       if (storeInfo.phone) {
         ctx.fillText(`Telp: ${storeInfo.phone}`, width / 2, y);
         y += 16;
+      }
+      for (const line of emailLines) {
+        ctx.fillText(line, width / 2, y);
+        y += 15;
       }
 
       y += 4;
@@ -203,6 +244,10 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       y += 18;
       drawRow('Tipe', invoice.orderType, false, '#475569', 11);
       y += 18;
+      if (storeInfo.template === '4' && invoice.shiftLabel) {
+        drawRow('Shift', invoice.shiftLabel, false, '#475569', 11);
+        y += 18;
+      }
       if (invoice.memberName) {
         drawRow('Pelanggan', invoice.memberName, false, '#475569', 11);
         y += 18;
@@ -273,6 +318,10 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       ctx.textAlign = 'center';
       ctx.font = '11px monospace';
       ctx.fillStyle = '#64748B';
+      for (const line of customTextLines) {
+        ctx.fillText(line, width / 2, y);
+        y += 15;
+      }
       for (const fLine of footerLines) {
         ctx.fillText(fLine, width / 2, y);
         y += 15;
@@ -296,6 +345,7 @@ const generateReceiptImageFile = (invoice, storeInfo) =>
       reject(err);
     }
   });
+};
 
 export default function CashierPesanan() {
   const location = useLocation();
@@ -315,7 +365,11 @@ export default function CashierPesanan() {
     name: 'HISABA POS',
     address: '',
     phone: '',
+    email: '',
     footerNote: 'Terima kasih atas kunjungan Anda!',
+    logoUrl: null,
+    customTexts: [],
+    template: '1',
   });
 
   const [discounts, setDiscounts] = useState([]);
@@ -324,15 +378,28 @@ export default function CashierPesanan() {
   const [taxActive, setTaxActive] = useState(false);
   const [taxConfigReady, setTaxConfigReady] = useState(false);
   const [taxConfigError, setTaxConfigError] = useState('');
+  const [storeConfigReady, setStoreConfigReady] = useState(false);
+  const [storeConfigError, setStoreConfigError] = useState('');
+  const [businessMode, setBusinessMode] = useState('fnb');
+  const [paymentOptions, setPaymentOptions] = useState(() => getEnabledPaymentMethods(null));
+  const [requireShift, setRequireShift] = useState(true);
+  const [activeShift, setActiveShift] = useState(null);
+  const [shiftConfigReady, setShiftConfigReady] = useState(false);
+  const [shiftConfigError, setShiftConfigError] = useState('');
 
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [orderType, setOrderType] = useState('Dine In');
   const [tableOrNote, setTableOrNote] = useState('');
+  const [serviceUnit, setServiceUnit] = useState('');
+  const [serviceNote, setServiceNote] = useState('');
+  const [retailNote, setRetailNote] = useState('');
   const [memberName, setMemberName] = useState('');
   const [staffHelper, setStaffHelper] = useState('');
   const [cashReceived, setCashReceived] = useState('');
 
   const [processing, setProcessing] = useState(false);
+  const invoiceCodeRef = useRef('');
+  const checkoutRequestIdRef = useRef('');
   const [successInvoice, setSuccessInvoice] = useState(null);
 
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
@@ -361,6 +428,10 @@ export default function CashierPesanan() {
         if (!active) return;
         setTaxConfigError(err.message || 'Identitas toko tidak dapat diverifikasi.');
         setTaxConfigReady(false);
+        setStoreConfigError(err.message || 'Identitas toko tidak dapat diverifikasi.');
+        setStoreConfigReady(false);
+        setShiftConfigError(err.message || 'Identitas toko tidak dapat diverifikasi.');
+        setShiftConfigReady(false);
       });
 
     return () => {
@@ -388,31 +459,75 @@ export default function CashierPesanan() {
         setTaxConfigReady(true);
       } catch (err) {
         console.error('Gagal memuat pengaturan pajak:', err.message);
-        setTaxConfigError('Pengaturan pajak tidak dapat dimuat. Hubungi pemilik toko sebelum melanjutkan.');
+        const message = 'Pengaturan pajak tidak dapat dimuat. Hubungi pemilik toko sebelum melanjutkan.';
+        setTaxConfigError(message);
+        setStoreConfigError(message);
         return;
       }
 
       try {
-        const [{ data: discData }, { data: storeData }] = await Promise.all([
+        const [
+          { data: discData, error: discountsError },
+          { data: storeData, error: settingsError },
+          { data: shiftData, error: shiftError },
+        ] = await Promise.all([
           supabase.from('discounts').select('*').eq('owner_id', ownerId).eq('status', 'aktif'),
           supabase.from('store_settings').select('*').eq('owner_id', ownerId).maybeSingle(),
+          supabase
+            .from('cashier_shifts')
+            .select('id,cashier_name,opened_at,status')
+            .eq('owner_id', ownerId)
+            .eq('cashier_name', cashierName)
+            .eq('status', 'OPEN')
+            .order('opened_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
         ]);
+        if (discountsError) throw discountsError;
+        if (settingsError) throw settingsError;
+        if (shiftError) throw shiftError;
         if (discData) setDiscounts(discData);
-        if (storeData) {
-          setStoreInfo({
-            name: storeData.store_name || storeData.nama_toko || 'HISABA POS',
-            address: storeData.address || storeData.alamat || '',
-            phone: storeData.phone || storeData.telepon || '',
-            footerNote: storeData.receipt_footer || 'Terima kasih atas kunjungan Anda!',
-          });
-        }
+        const mode = resolveBusinessMode(storeData);
+        const availableMethods = getEnabledPaymentMethods(storeData);
+        setBusinessMode(mode);
+        setOrderType(mode === 'fnb' ? 'Dine In' : mode === 'jasa' ? 'Jasa & Cuci' : 'Retail');
+        setPaymentOptions(availableMethods);
+        setPaymentMethod((current) =>
+          availableMethods.some((method) => method.id === current)
+            ? current
+            : availableMethods[0]?.id || ''
+        );
+        setStoreInfo({
+          name: storeData?.nama_toko || storeData?.store_name || 'HISABA POS',
+          address: storeData?.alamat || storeData?.address || '',
+          phone: storeData?.telepon || storeData?.phone || '',
+          email: storeData?.email || '',
+          footerNote:
+            storeData?.footer_struk ||
+            storeData?.receipt_footer ||
+            'Terima kasih atas kunjungan Anda!',
+          logoUrl: storeData?.logo_url || null,
+          customTexts: Array.isArray(storeData?.custom_texts) ? storeData.custom_texts : [],
+          template: storeData?.selected_template || '1',
+        });
+        setRequireShift(storeData?.wajib_buka_tutup_shift ?? true);
+        setActiveShift(shiftData || null);
+        setStoreConfigError('');
+        setShiftConfigError('');
+        setStoreConfigReady(true);
+        setShiftConfigReady(true);
       } catch (err) {
         console.error('Gagal memuat konfigurasi toko:', err.message);
+        const message = err.message || 'Pengaturan toko tidak dapat dimuat.';
+        setStoreConfigError(message);
+        setShiftConfigError(message);
+        setStoreConfigReady(false);
+        setShiftConfigReady(false);
       }
     };
 
     loadStoreConfig();
-  }, [ownerId]);
+  }, [cashierName, ownerId]);
 
   const selectedDiscount = discounts.find((d) => String(d.id) === String(selectedDiscountId));
   let discountAmount = 0;
@@ -439,7 +554,7 @@ export default function CashierPesanan() {
     setCashReceived(clean ? Number(clean).toLocaleString('id-ID') : '');
   };
 
-  const deductInventory = async () => {
+  const buildInventoryDeductions = async () => {
     try {
       const [
         { data: dbProducts, error: productsError },
@@ -512,37 +627,18 @@ export default function CashierPesanan() {
         }
       }
 
-      for (const [productId, deductQty] of manualDeductions.entries()) {
-        const prod = prodMap.get(productId);
-        const currentManual = Number(prod.stok_manual ?? prod.stok ?? 0);
-        const newManual = Math.max(0, currentManual - deductQty);
-        const { error } = await supabase
-          .from('products')
-          .update({ stok_manual: newManual })
-          .eq('id', prod.id)
-          .eq('owner_id', ownerId)
-          .select('id')
-          .single();
-        if (error) throw error;
-      }
-
-      for (const [bId, deductQty] of ingredientDeductions.entries()) {
-        const ingObj = (dbIngredients || []).find((ing) => String(ing.id) === bId);
-        if (!ingObj) {
-          throw new Error('Bahan baku untuk resep tidak ditemukan.');
-        }
-        const newStock = Math.max(0, Number((Number(ingObj.stok || 0) - deductQty).toFixed(4)));
-        const { error } = await supabase
-          .from('ingredients')
-          .update({ stok: newStock })
-          .eq('id', ingObj.id)
-          .eq('owner_id', ownerId)
-          .select('id')
-          .single();
-        if (error) throw error;
-      }
+      return {
+        manualDeductions: [...manualDeductions].map(([productId, quantity]) => ({
+          product_id: productId,
+          quantity,
+        })),
+        ingredientDeductions: [...ingredientDeductions].map(([ingredientId, quantity]) => ({
+          ingredient_id: ingredientId,
+          quantity: Number(quantity.toFixed(4)),
+        })),
+      };
     } catch (err) {
-      console.error('Peringatan pemotongan stok:', err.message);
+      console.error('Gagal menghitung pemotongan stok:', err.message);
       throw err;
     }
   };
@@ -552,12 +648,28 @@ export default function CashierPesanan() {
       notify(taxConfigError || 'Pengaturan pajak toko sedang dimuat. Silakan coba lagi.');
       return;
     }
+    if (!storeConfigReady) {
+      notify(storeConfigError || 'Pengaturan toko sedang dimuat. Silakan coba lagi.');
+      return;
+    }
+    if (!shiftConfigReady) {
+      notify(shiftConfigError || 'Validasi shift belum selesai. Silakan coba lagi.');
+      return;
+    }
     if (!ownerId) {
       notify('Identitas toko tidak ditemukan. Silakan masuk kembali.');
       return;
     }
+    if (requireShift && !activeShift) {
+      notify('Shift kasir belum dibuka. Buka shift sebelum memproses pesanan.');
+      return;
+    }
     if (cart.length === 0) {
       notify('Keranjang pesanan kosong!');
+      return;
+    }
+    if (!paymentOptions.some((method) => method.id === paymentMethod)) {
+      notify('Tidak ada metode pembayaran aktif. Hubungi pemilik toko untuk mengaktifkan metode pembayaran.');
       return;
     }
     if (paymentMethod === 'Cash' && numericCash > 0 && numericCash < grandTotal) {
@@ -566,10 +678,8 @@ export default function CashierPesanan() {
     }
 
     setProcessing(true);
-    let savedTransactionId = null;
     try {
       const now = new Date();
-      const invoiceCode = createInvoiceCode();
       const cartProductIds = [...new Set(cart.map((item) => item.id))];
       const { data: ownedProducts, error: productValidationError } = await supabase
         .from('products')
@@ -581,11 +691,30 @@ export default function CashierPesanan() {
         throw new Error('Keranjang memuat produk yang bukan milik toko aktif. Muat ulang halaman kasir.');
       }
 
+      const { manualDeductions, ingredientDeductions } = await buildInventoryDeductions();
+      const invoiceCode = invoiceCodeRef.current || createInvoiceCode();
+      const idempotencyKey = checkoutRequestIdRef.current || createCheckoutRequestId();
+      invoiceCodeRef.current = invoiceCode;
+      checkoutRequestIdRef.current = idempotencyKey;
+      const operationLabel =
+        businessMode === 'jasa' ? 'Jasa & Cuci' : businessMode === 'retail' ? 'Retail' : orderType;
+      const operationNote =
+        businessMode === 'jasa'
+          ? [
+              serviceUnit ? `Plat Nomor / Unit: ${serviceUnit}` : '',
+              serviceNote ? `Catatan Pengerjaan / Antrean: ${serviceNote}` : '',
+            ]
+              .filter(Boolean)
+              .join(' | ')
+          : businessMode === 'retail'
+            ? retailNote
+            : tableOrNote;
       const itemsLabel = cart.map((c) => `${c.qty}x ${c.cartItemName || c.name}`).join(', ');
       const noteDetail = [
-        orderType,
-        tableOrNote ? `Meja/Catatan: ${tableOrNote}` : '',
+        operationLabel,
+        operationNote ? `Catatan: ${operationNote}` : '',
         memberName ? `Pelanggan: ${memberName}` : '',
+        staffHelper ? `Staf: ${staffHelper}` : '',
         itemsLabel,
       ]
         .filter(Boolean)
@@ -598,7 +727,7 @@ export default function CashierPesanan() {
         transaction_code: invoiceCode,
         type: 'Masuk',
         payment_method: paymentMethod,
-        order_type: orderType,
+        order_type: operationLabel,
         member_name: memberName || null,
         staff_helper: staffHelper || null,
         discount: discountAmount,
@@ -606,46 +735,11 @@ export default function CashierPesanan() {
         total_amount: grandTotal,
         total_pay: grandTotal,
         notes: noteDetail,
+        shift_id: activeShift?.id || null,
         created_at: now.toISOString(),
       };
 
-      let insertedTx = null;
-      const { data: txData, error: txError } = await supabase
-        .from('transactions')
-        .insert([fullPayload])
-        .select()
-        .single();
-
-      if (txError) {
-        const minimalPayload = {
-          owner_id: ownerId,
-          cashier_name: cashierName,
-          payment_method: paymentMethod,
-          discount: discountAmount,
-          tax: taxAmount,
-          total_amount: grandTotal,
-          total_pay: grandTotal,
-          created_at: now.toISOString(),
-        };
-        const { data: fallbackTx, error: fallbackErr } = await supabase
-          .from('transactions')
-          .insert([minimalPayload])
-          .select()
-          .single();
-
-        if (fallbackErr) throw fallbackErr;
-        insertedTx = fallbackTx;
-      } else {
-        insertedTx = txData;
-      }
-
-      if (!insertedTx?.id) {
-        throw new Error('Transaksi tersimpan tanpa ID yang dapat digunakan untuk detail item.');
-      }
-      savedTransactionId = insertedTx.id;
-
       const itemRows = cart.map((item) => ({
-        transaction_id: insertedTx.id,
         product_id: item.id,
         product_name: item.cartItemName || item.name,
         quantity: Number(item.qty || 1),
@@ -654,10 +748,19 @@ export default function CashierPesanan() {
         subtotal: Number(item.price || 0) * Number(item.qty || 1),
       }));
 
-      const { error: itemsError } = await supabase.from('transaction_items').insert(itemRows);
-      if (itemsError) throw itemsError;
+      const { data: saleResult, error: saleError } = await supabase.rpc('record_cashier_sale', {
+        p_transaction: fullPayload,
+        p_items: itemRows,
+        p_idempotency_key: idempotencyKey,
+        p_manual_deductions: manualDeductions,
+        p_ingredient_deductions: ingredientDeductions,
+        p_require_shift: requireShift,
+      });
+      if (saleError) throw saleError;
+      if (!saleResult?.id) {
+        throw new Error('Transaksi tersimpan tanpa ID yang dapat digunakan.');
+      }
 
-      await deductInventory();
       localStorage.removeItem(`cashier_cart_${ownerId}`);
 
       const formattedDateTime = now.toLocaleString('id-ID', {
@@ -672,9 +775,18 @@ export default function CashierPesanan() {
         invoiceCode,
         dateTime: formattedDateTime,
         cashierName,
-        orderType,
-        tableOrNote,
+        orderType: operationLabel,
+        tableOrNote: operationNote,
         memberName,
+        staffHelper,
+        shiftLabel: activeShift?.opened_at
+          ? new Date(activeShift.opened_at).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '',
         subtotal,
         discountAmount,
         discountCode: selectedDiscount?.kode || '',
@@ -686,12 +798,13 @@ export default function CashierPesanan() {
         change: changeAmount,
         items: cart,
       });
+      invoiceCodeRef.current = '';
+      checkoutRequestIdRef.current = '';
     } catch (err) {
       console.error('Gagal menyimpan transaksi:', err.message);
-      const detail = savedTransactionId
-        ? `Transaksi ${savedTransactionId} sudah tercatat, tetapi detail item atau stok mungkin belum lengkap. Jangan ulangi transaksi; minta rekonsiliasi sebelum mencoba lagi.`
-        : `Gagal menyimpan transaksi: ${err.message}`;
-      notify(detail);
+      notify(
+        `Transaksi belum terkonfirmasi: ${err.message || 'Terjadi kesalahan yang tidak diketahui.'} Periksa daftar transaksi sebelum mencoba kembali.`
+      );
     } finally {
       setProcessing(false);
     }
@@ -846,31 +959,40 @@ export default function CashierPesanan() {
 
         <section className="bg-white rounded-2xl p-4 border border-gray-100 shadow-2xs flex flex-col gap-3">
           <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Metode Pembayaran</span>
-          <div className="grid grid-cols-3 gap-2.5">
-            {[
-              { id: 'Cash', label: 'Cash', icon: Banknote },
-              { id: 'QRIS', label: 'QRIS', icon: QrCode },
-              { id: 'Transfer', label: 'Transfer', icon: Building2 },
-            ].map((m) => {
-              const Icon = m.icon;
-              const active = paymentMethod === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setPaymentMethod(m.id)}
-                  className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                    active
-                      ? 'bg-[#E6F6F3] border-[#01A684] text-[#01A684] font-bold shadow-2xs'
-                      : 'bg-gray-50 border-gray-200 text-gray-600 font-medium'
-                  }`}
-                >
-                  <Icon size={20} />
-                  <span className="text-xs">{m.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {paymentOptions.length === 0 ? (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-xl p-3">
+              Belum ada metode pembayaran aktif. Hubungi pemilik toko.
+            </p>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5">
+              {paymentOptions.map((method) => {
+                const Icon =
+                  method.id === 'Cash'
+                    ? Banknote
+                    : method.id === 'QRIS'
+                      ? QrCode
+                      : method.id === 'Transfer'
+                        ? Building2
+                        : CreditCard;
+                const active = paymentMethod === method.id;
+                return (
+                  <button
+                    key={method.id}
+                    type="button"
+                    onClick={() => setPaymentMethod(method.id)}
+                    className={`py-3 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      active
+                        ? 'bg-[#E6F6F3] border-[#01A684] text-[#01A684] font-bold shadow-2xs'
+                        : 'bg-gray-50 border-gray-200 text-gray-600 font-medium'
+                    }`}
+                  >
+                    <Icon size={20} />
+                    <span className="text-xs">{method.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {paymentMethod === 'Cash' && (
             <div className="pt-1">
@@ -897,37 +1019,84 @@ export default function CashierPesanan() {
         </section>
 
         <section className="bg-white rounded-2xl p-4 border border-gray-100 shadow-2xs flex flex-col gap-3">
-          <div className="grid grid-cols-2 gap-2">
-            {['Dine In', 'Take Away'].map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setOrderType(t)}
-                className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  orderType === t
-                    ? 'bg-[#1A1A1A] text-white border-[#1A1A1A]'
-                    : 'bg-gray-50 text-gray-600 border-gray-200'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          {businessMode === 'fnb' && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                {['Dine In', 'Take Away'].map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => setOrderType(type)}
+                    className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                      orderType === type
+                        ? 'bg-[#1A1A1A] text-white border-[#1A1A1A]'
+                        : 'bg-gray-50 text-gray-600 border-gray-200'
+                    }`}
+                  >
+                    {type}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+                  Nomor Meja / Catatan
+                </label>
+                <input
+                  type="text"
+                  value={tableOrNote}
+                  onChange={(e) => setTableOrNote(e.target.value)}
+                  placeholder="Cth: Meja 04 / Less Sugar"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
+                />
+              </div>
+            </>
+          )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {businessMode === 'jasa' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+                  Plat Nomor / Unit
+                </label>
+                <input
+                  type="text"
+                  value={serviceUnit}
+                  onChange={(e) => setServiceUnit(e.target.value)}
+                  placeholder="Cth: B 1234 XYZ / Mesin cuci 2"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
+                  Catatan Pengerjaan / Antrean
+                </label>
+                <input
+                  type="text"
+                  value={serviceNote}
+                  onChange={(e) => setServiceNote(e.target.value)}
+                  placeholder="Cth: Ganti oli / 5 kg, express"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
+                />
+              </div>
+            </div>
+          )}
+
+          {businessMode === 'retail' && (
             <div>
               <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
-                Nomor Meja / Catatan
+                Catatan Struk (Opsional)
               </label>
               <input
                 type="text"
-                value={tableOrNote}
-                onChange={(e) => setTableOrNote(e.target.value)}
-                placeholder="Cth: Meja 04 / Less Sugar"
+                value={retailNote}
+                onChange={(e) => setRetailNote(e.target.value)}
+                placeholder="Catatan untuk pelanggan"
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
               />
             </div>
+          )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="text-[10px] font-bold uppercase text-gray-500 block mb-1">
                 Nama Pelanggan (Opsional)
@@ -940,19 +1109,29 @@ export default function CashierPesanan() {
                 className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
               />
             </div>
-          </div>
-
-          <div>
-            <label className="text-[10px] font-bold uppercase text-gray-500 flex items-center gap-1 mb-1">
-              <UserCheck size={12} className="text-[#01A684]" /> Staf Helper / Barista (Opsional)
-            </label>
-            <input
-              type="text"
-              value={staffHelper}
-              onChange={(e) => setStaffHelper(e.target.value)}
-              placeholder="Nama staf yang membantu menyiapkan pesanan"
-              className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
-            />
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-500 flex items-center gap-1 mb-1">
+                <UserCheck size={12} className="text-[#01A684]" />{' '}
+                {businessMode === 'jasa'
+                  ? 'Teknisi / Crew (Opsional)'
+                  : businessMode === 'retail'
+                    ? 'Staff (Opsional)'
+                    : 'Staf Helper / Barista (Opsional)'}
+              </label>
+              <input
+                type="text"
+                value={staffHelper}
+                onChange={(e) => setStaffHelper(e.target.value)}
+                placeholder={
+                  businessMode === 'jasa'
+                    ? 'Nama teknisi atau crew'
+                    : businessMode === 'retail'
+                      ? 'Nama staff'
+                      : 'Nama staf yang membantu menyiapkan pesanan'
+                }
+                className="w-full bg-gray-50 border border-gray-200 rounded-xl p-2.5 text-xs outline-none focus:border-[#01A684]"
+              />
+            </div>
           </div>
         </section>
 
@@ -960,6 +1139,16 @@ export default function CashierPesanan() {
           {taxConfigError && (
             <p className="text-red-600" role="alert">
               {taxConfigError}
+            </p>
+          )}
+          {storeConfigError && (
+            <p className="text-red-600" role="alert">
+              Pengaturan toko tidak dapat dimuat: {storeConfigError}
+            </p>
+          )}
+          {shiftConfigError && (
+            <p className="text-red-600" role="alert">
+              Validasi shift tidak dapat dimuat: {shiftConfigError}
             </p>
           )}
           <div className="flex justify-between text-gray-500">
@@ -988,9 +1177,26 @@ export default function CashierPesanan() {
       {/* TOMBOL BAYAR FIXED BAWAH */}
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 z-40">
         <div className="max-w-2xl mx-auto">
+          {requireShift && shiftConfigReady && !activeShift && (
+            <button
+              type="button"
+              onClick={() => navigate('/kasir/transaksi')}
+              className="w-full mb-2 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-bold border border-amber-200 cursor-pointer"
+            >
+              Shift wajib dibuka — Buka Shift
+            </button>
+          )}
           <button
             type="button"
-            disabled={processing || cart.length === 0 || !taxConfigReady}
+            disabled={
+              processing ||
+              cart.length === 0 ||
+              !taxConfigReady ||
+              !storeConfigReady ||
+              !shiftConfigReady ||
+              (requireShift && !activeShift) ||
+              paymentOptions.length === 0
+            }
             onClick={handleConfirmPayment}
             className="w-full py-3.5 rounded-2xl bg-[#01A684] hover:opacity-95 text-white font-bold text-sm shadow-lg shadow-[#01A684]/25 border-0 cursor-pointer disabled:bg-gray-300"
           >
@@ -998,6 +1204,12 @@ export default function CashierPesanan() {
               ? 'Memproses...'
               : !taxConfigReady
                 ? 'Memuat Pengaturan Pajak...'
+                : !storeConfigReady || !shiftConfigReady
+                  ? 'Memuat Pengaturan Toko & Shift...'
+                  : requireShift && !activeShift
+                    ? 'Buka Shift untuk Melanjutkan'
+                    : paymentOptions.length === 0
+                      ? 'Metode Pembayaran Tidak Aktif'
                 : `Selesaikan Pembayaran • Rp ${formatRp(grandTotal)}`}
           </button>
         </div>
@@ -1089,12 +1301,23 @@ export default function CashierPesanan() {
               className="bg-[#FAFAFA] border border-dashed border-gray-300 rounded-2xl p-4 font-mono text-[11px] text-gray-800 space-y-2.5 max-h-[48vh] overflow-y-auto"
             >
               <div className="text-center border-b border-dashed border-gray-300 pb-2.5">
-                <div className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-100 text-[#01A684] mb-1">
-                  <Store size={14} />
-                </div>
+                {storeInfo.logoUrl ? (
+                  <img
+                    src={storeInfo.logoUrl}
+                    alt="Logo Toko"
+                    className={`mx-auto object-contain mb-1 ${
+                      storeInfo.template === '2' ? 'max-h-16 max-w-48' : 'max-h-10 max-w-28'
+                    } ${storeInfo.template === '3' ? 'opacity-40' : ''}`}
+                  />
+                ) : (
+                  <div className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-100 text-[#01A684] mb-1">
+                    <Store size={14} />
+                  </div>
+                )}
                 <h4 className="font-extrabold text-xs uppercase tracking-wide text-gray-900">{storeInfo.name}</h4>
                 {storeInfo.address && <p className="text-[10px] text-gray-500 mt-0.5">{storeInfo.address}</p>}
                 {storeInfo.phone && <p className="text-[10px] text-gray-500">Telp: {storeInfo.phone}</p>}
+                {storeInfo.email && <p className="text-[10px] text-gray-500">{storeInfo.email}</p>}
               </div>
 
               <div className="space-y-0.5 text-[10px] border-b border-dashed border-gray-300 pb-2">
@@ -1114,6 +1337,12 @@ export default function CashierPesanan() {
                   <span className="text-gray-500">Tipe:</span>
                   <span>{successInvoice.orderType}</span>
                 </div>
+                {storeInfo.template === '4' && successInvoice.shiftLabel && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Shift:</span>
+                    <span>{successInvoice.shiftLabel}</span>
+                  </div>
+                )}
                 {successInvoice.memberName && (
                   <div className="flex justify-between">
                     <span className="text-gray-500">Pelanggan:</span>
@@ -1182,6 +1411,9 @@ export default function CashierPesanan() {
               </div>
 
               <div className="text-center text-[10px] text-gray-500 pt-2 border-t border-dashed border-gray-300">
+                {storeInfo.customTexts.map((text, index) => (
+                  <p key={`${index}-${text}`}>{text}</p>
+                ))}
                 <p>{storeInfo.footerNote}</p>
                 <p className="text-[9px] text-gray-400 mt-0.5">Powered by Hisaba POS</p>
               </div>

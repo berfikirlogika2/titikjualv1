@@ -54,6 +54,7 @@ function Register() {
 
       const payload = {
         owner_id: customOwnerId,
+        nama_toko: formData.namaToko.trim(),
         full_name: formData.fullName.trim(),
         username: formData.username.trim(),
         email: formData.email.trim(),
@@ -70,6 +71,9 @@ function Register() {
           data: {
             owner_id: customOwnerId,
             username: payload.username,
+            nama_toko: formData.namaToko.trim(),
+            full_name: payload.full_name,
+            phone: payload.phone,
           },
         },
       });

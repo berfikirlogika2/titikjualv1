@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import OwnerBottomNav from './OwnerBottomNav';
+import { getProfileForAuthUser } from '../ownerContext';
+import { DEFAULT_PAYMENT_METHODS, resolveBusinessMode } from '../businessSettings';
 
 // DATA MASTER PAKET LANGGANAN (100% SINKRON DENGAN REGISTER PLAN)
 const MASTER_PLANS_REGISTER = [
@@ -66,13 +68,7 @@ const MASTER_PLANS_REGISTER = [
   },
 ];
 
-const PAYMENT_METHOD_DEFAULTS = {
-  tunai: true,
-  qris: true,
-  transfer: true,
-  debitKredit: false,
-  tempo: false,
-};
+const PAYMENT_METHOD_DEFAULTS = DEFAULT_PAYMENT_METHODS;
 
 const STORE_CATEGORIES = [
   'F&B (Kuliner / Cafe / Resto)',
@@ -194,6 +190,39 @@ export default function OwnerPengaturan() {
         }
       }
 
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      const user = authData?.user;
+      const userMeta = user?.user_metadata || {};
+      const ownerProfile = user?.id ? await getProfileForAuthUser(user.id) : null;
+      let savedRegData = {};
+      try {
+        savedRegData = JSON.parse(localStorage.getItem('register_data') || '{}');
+      } catch {
+        savedRegData = {};
+      }
+
+      const initialKategori =
+        userMeta.kategori_bisnis ||
+        savedRegData.kategori ||
+        'F&B (Kuliner / Cafe / Resto)';
+      const registeredStoreName =
+        userMeta.nama_toko ||
+        userMeta.nama_usaha ||
+        savedRegData.namaToko ||
+        ownerProfile?.store_name ||
+        ownerProfile?.full_name ||
+        '';
+      const registeredPhone =
+        userMeta.telepon ||
+        userMeta.phone ||
+        userMeta.no_hp ||
+        savedRegData.telepon ||
+        ownerProfile?.phone ||
+        '';
+      const registeredEmail = user?.email || savedRegData.email || ownerProfile?.email || '';
+      const registeredAddress = userMeta.alamat || savedRegData.alamat || '';
+
       // 1. Cek data di tabel store_settings Supabase
       const { data: settingsData, error: settingsError } = await supabase
         .from('store_settings')
@@ -204,18 +233,36 @@ export default function OwnerPengaturan() {
       if (settingsError) throw settingsError;
 
       if (settingsData) {
-        const kat = settingsData.kategori_bisnis || 'F&B (Kuliner / Cafe / Resto)';
+        const kat = settingsData.kategori_bisnis || initialKategori;
         const isLainnya = kat === 'Lainnya' || !STORE_CATEGORIES.includes(kat);
         
         setToko({
-          namaToko: settingsData.nama_toko || '',
-          alamat: settingsData.alamat || '',
-          telepon: settingsData.telepon || '',
-          email: settingsData.email || '',
+          namaToko: settingsData.nama_toko || registeredStoreName,
+          alamat: settingsData.alamat || registeredAddress,
+          telepon: settingsData.telepon || registeredPhone,
+          email: settingsData.email || registeredEmail,
           kategori: isLainnya ? 'Lainnya' : kat,
         });
         setIsLainnyaSelected(isLainnya);
         setKategoriCustom(settingsData.kategori_custom || (isLainnya && kat !== 'Lainnya' ? kat : ''));
+        if (
+          !settingsData.nama_toko ||
+          !settingsData.alamat ||
+          !settingsData.telepon ||
+          !settingsData.email
+        ) {
+          const { error: syncError } = await supabase
+            .from('store_settings')
+            .update({
+              nama_toko: settingsData.nama_toko || registeredStoreName,
+              alamat: settingsData.alamat || registeredAddress,
+              telepon: settingsData.telepon || registeredPhone,
+              email: settingsData.email || registeredEmail,
+              kategori_bisnis: kat,
+            })
+            .eq('owner_id', currentOwnerId);
+          if (syncError) throw syncError;
+        }
 
         // Pastikan info paket selalu selaras dengan definisi di RegisterPlan
         const matchedPlan = findMatchingPlan(settingsData.paket_id || settingsData.paket_nama || planFromRegister?.id);
@@ -230,23 +277,15 @@ export default function OwnerPengaturan() {
         });
 
         setWajibBukaTutupShift(settingsData.wajib_buka_tutup_shift ?? true);
-        if (settingsData.payment_methods) setPaymentMethods(settingsData.payment_methods);
-        if (settingsData.business_mode) setBusinessMode(settingsData.business_mode);
-        if (settingsData.selected_template) setSelectedTemplate(settingsData.selected_template);
-        if (settingsData.footer_struk) setFooterStruk(settingsData.footer_struk);
-        if (settingsData.logo_url) setLogoStrukPreview(settingsData.logo_url);
-        if (settingsData.custom_texts) setCustomTexts(settingsData.custom_texts);
+        setPaymentMethods({ ...PAYMENT_METHOD_DEFAULTS, ...(settingsData.payment_methods || {}) });
+        setBusinessMode(resolveBusinessMode({ ...settingsData, kategori_bisnis: kat }));
+        setSelectedTemplate(settingsData.selected_template || '1');
+        setFooterStruk(settingsData.footer_struk || 'Terima kasih atas kunjungan Anda!');
+        setLogoStrukPreview(settingsData.logo_url || null);
+        setCustomTexts(Array.isArray(settingsData.custom_texts) ? settingsData.custom_texts : []);
       } else {
         // 2. Jika belum ada di store_settings, tarik dari data pendaftaran awal (Supabase Auth / RegisterPlan)
-        const { data: authData } = await supabase.auth.getUser();
-        const userMeta = authData?.user?.user_metadata || {};
-        const savedRegData = JSON.parse(localStorage.getItem('register_data') || '{}');
-
-        const initialNamaToko = userMeta.nama_toko || userMeta.nama_usaha || savedRegData.namaToko || 'Kedai Kopi Budi';
-        const initialTelepon = userMeta.telepon || userMeta.no_hp || savedRegData.telepon || '';
-        const initialEmail = authData?.user?.email || savedRegData.email || '';
-        const initialAlamat = userMeta.alamat || savedRegData.alamat || '';
-        const initialKategori = userMeta.kategori_bisnis || savedRegData.kategori || 'F&B (Kuliner / Cafe / Resto)';
+        const initialNamaToko = registeredStoreName || 'Nama Toko';
 
         const rawPlanKey = userMeta.paket_id || userMeta.plan || planFromRegister?.id || planFromRegister?.name || 'growth';
         const matchedPlan = findMatchingPlan(rawPlanKey);
@@ -267,21 +306,21 @@ export default function OwnerPengaturan() {
 
         setToko({
           namaToko: initialNamaToko,
-          alamat: initialAlamat,
-          telepon: initialTelepon,
-          email: initialEmail,
+          alamat: registeredAddress,
+          telepon: registeredPhone,
+          email: registeredEmail,
           kategori: initialKategori,
         });
         setPaketAktif(initialPaket);
 
         // Simpan otomatis baris pertama ke Supabase store_settings
-        await supabase.from('store_settings').upsert([{
+        const initialSettings = {
           owner_id: currentOwnerId,
           nama_toko: initialNamaToko,
           kategori_bisnis: initialKategori,
-          alamat: initialAlamat,
-          telepon: initialTelepon,
-          email: initialEmail,
+          alamat: registeredAddress,
+          telepon: registeredPhone,
+          email: registeredEmail,
           paket_id: initialPaket.id,
           paket_nama: initialPaket.nama,
           paket_status: initialPaket.status,
@@ -290,15 +329,27 @@ export default function OwnerPengaturan() {
           paket_harga: initialPaket.harga,
           wajib_buka_tutup_shift: true,
           payment_methods: PAYMENT_METHOD_DEFAULTS,
-          business_mode: 'fnb',
+          business_mode: resolveBusinessMode({ kategori_bisnis: initialKategori }),
           selected_template: '1',
           footer_struk: 'Terima kasih atas kunjungan Anda!',
           custom_texts: []
-        }]);
+        };
+        const { error: insertSettingsError } = await supabase
+          .from('store_settings')
+          .upsert([initialSettings], { onConflict: 'owner_id' });
+        if (insertSettingsError) throw insertSettingsError;
+        setWajibBukaTutupShift(true);
+        setPaymentMethods(PAYMENT_METHOD_DEFAULTS);
+        setBusinessMode(initialSettings.business_mode);
+        setSelectedTemplate('1');
+        setFooterStruk(initialSettings.footer_struk);
+        setLogoStrukPreview(null);
+        setCustomTexts([]);
       }
       setIsDirty(false);
     } catch (err) {
       console.error('Gagal memuat pengaturan:', err.message);
+      notify(`Gagal memuat pengaturan usaha: ${err.message}`);
     } finally {
       setLoading(false);
     }

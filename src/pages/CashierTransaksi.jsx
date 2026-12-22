@@ -30,6 +30,7 @@ export default function CashierTransaksi() {
     countMasuk: 0,
     countKeluar: 0,
   });
+  const [shiftSummary, setShiftSummary] = useState({ tunaiMasuk: 0, keluar: 0 });
 
   const [profile, setProfile] = useState({
     name: localStorage.getItem('nama_lengkap') || 'Kasir Outlet',
@@ -75,15 +76,14 @@ export default function CashierTransaksi() {
     try {
       const currentOwnerId = await getActiveOwnerId();
 
-      const { data: settingsData } = await supabase
+      const { data: settingsData, error: settingsError } = await supabase
         .from('store_settings')
         .select('wajib_buka_tutup_shift')
         .eq('owner_id', currentOwnerId)
         .maybeSingle();
+      if (settingsError) throw settingsError;
 
-      if (settingsData && settingsData.wajib_buka_tutup_shift !== undefined) {
-        setRequireShift(Boolean(settingsData.wajib_buka_tutup_shift));
-      }
+      setRequireShift(settingsData?.wajib_buka_tutup_shift ?? true);
 
       let currentName = localStorage.getItem('nama_lengkap') || '';
       let currentRole = localStorage.getItem('user_role') || 'Kasir';
@@ -107,16 +107,21 @@ export default function CashierTransaksi() {
 
       setProfile({ name: currentName, role: currentRole });
 
-      const { data: shiftData } = await supabase
+      const { data: shiftData, error: shiftError } = await supabase
         .from('cashier_shifts')
         .select('*')
         .eq('owner_id', currentOwnerId)
+        .eq('cashier_name', currentName)
         .eq('status', 'OPEN')
+        .order('opened_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
+      if (shiftError) throw shiftError;
 
       setCurrentShift(shiftData || null);
     } catch (err) {
       console.error('Gagal memuat data shift/profil:', err.message);
+      notify(`Pengaturan shift tidak dapat dimuat: ${err.message}`);
     }
   }, [getActiveOwnerId]);
 
@@ -141,6 +146,30 @@ export default function CashierTransaksi() {
 
       const { data, error } = await query;
       if (error) throw error;
+
+      let shiftCashIn = 0;
+      let shiftCashOut = 0;
+      if (currentShift?.opened_at) {
+        const { data: shiftTransactions, error: shiftTransactionsError } = await supabase
+          .from('transactions')
+          .select('total_pay, type, payment_method')
+          .eq('owner_id', currentOwnerId)
+          .eq('shift_id', currentShift.id);
+        if (shiftTransactionsError) throw shiftTransactionsError;
+
+        for (const transaction of shiftTransactions || []) {
+          const amount = Number(transaction.total_pay || 0);
+          if ((transaction.type || 'Masuk') === 'Masuk') {
+            const method = (transaction.payment_method || '').toLowerCase();
+            if (method.includes('cash') || method.includes('tunai') || !method) {
+              shiftCashIn += amount;
+            }
+          } else {
+            shiftCashOut += amount;
+          }
+        }
+      }
+      setShiftSummary({ tunaiMasuk: shiftCashIn, keluar: shiftCashOut });
 
       let totalMasuk = 0;
       let totalTunaiMasuk = 0;
@@ -188,7 +217,7 @@ export default function CashierTransaksi() {
     } finally {
       setLoading(false);
     }
-  }, [activeFilter, getActiveOwnerId, profile.name]);
+  }, [activeFilter, currentShift, getActiveOwnerId, profile.name]);
 
   useEffect(() => {
     // Supabase fetches update view state after the network requests complete.
@@ -212,6 +241,20 @@ export default function CashierTransaksi() {
 
     try {
       const currentOwnerId = await getActiveOwnerId();
+      if (currentShift) {
+        throw new Error('Shift kasir ini sudah aktif.');
+      }
+      const { data: existingShift, error: existingShiftError } = await supabase
+        .from('cashier_shifts')
+        .select('id')
+        .eq('owner_id', currentOwnerId)
+        .eq('cashier_name', profile.name)
+        .eq('status', 'OPEN')
+        .limit(1)
+        .maybeSingle();
+      if (existingShiftError) throw existingShiftError;
+      if (existingShift) throw new Error('Masih ada shift aktif untuk kasir ini.');
+
       const newShift = {
         owner_id: currentOwnerId,
         cashier_name: profile.name,
@@ -240,12 +283,13 @@ export default function CashierTransaksi() {
       return;
     }
 
-    const expected = Number(currentShift.opening_balance) + summary.tunaiMasuk - summary.keluar;
+    const expected =
+      Number(currentShift.opening_balance) + shiftSummary.tunaiMasuk - shiftSummary.keluar;
     const difference = physicalCash - expected;
 
     try {
       const ownerId = await getActiveOwnerId();
-      const { error } = await supabase
+      const { data: closedShift, error } = await supabase
         .from('cashier_shifts')
         .update({
           closing_balance: physicalCash,
@@ -261,9 +305,14 @@ export default function CashierTransaksi() {
               : `Kurang Rp ${Math.abs(difference).toLocaleString('id-ID')}`,
         })
         .eq('id', currentShift.id)
-        .eq('owner_id', ownerId);
+        .eq('owner_id', ownerId)
+        .eq('cashier_name', profile.name)
+        .eq('status', 'OPEN')
+        .select('id')
+        .maybeSingle();
 
       if (error) throw error;
+      if (!closedShift) throw new Error('Shift tidak ditemukan atau sudah ditutup.');
 
       notify(
         `Shift ditutup!\nUang Tunai Seharusnya: Rp ${expected.toLocaleString('id-ID')}\nUang Fisik: Rp ${physicalCash.toLocaleString('id-ID')}\nSelisih: Rp ${difference.toLocaleString('id-ID')}`
@@ -328,6 +377,10 @@ export default function CashierTransaksi() {
       notify('Mohon isi nominal dan keterangan pengeluaran dengan benar.');
       return;
     }
+    if (requireShift && !currentShift) {
+      notify('Shift kasir belum dibuka. Buka shift sebelum mencatat pengeluaran.');
+      return;
+    }
 
     setSubmittingExpense(true);
     try {
@@ -342,6 +395,7 @@ export default function CashierTransaksi() {
       const { error: insertError } = await supabase.from('transactions').insert([
         {
           owner_id: currentOwnerId,
+          shift_id: currentShift?.id || null,
           cashier_name: profile.name,
           type: 'Keluar',
           subtotal: amountVal,
@@ -476,16 +530,20 @@ export default function CashierTransaksi() {
                     </div>
                     <div className="flex justify-between">
                       <span>Total Masuk (Tunai):</span>
-                      <span className="font-semibold text-[#01A684]">+ Rp {formatRp(summary.tunaiMasuk)}</span>
+                      <span className="font-semibold text-[#01A684]">+ Rp {formatRp(shiftSummary.tunaiMasuk)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span>Total Keluar:</span>
-                      <span className="font-semibold text-red-500">- Rp {formatRp(summary.keluar)}</span>
+                      <span className="font-semibold text-red-500">- Rp {formatRp(shiftSummary.keluar)}</span>
                     </div>
                     <div className="border-t border-gray-200 pt-1 flex justify-between font-bold mt-2">
                       <span>Uang Tunai Seharusnya:</span>
                       <span>
-                        Rp {formatRp(Number(currentShift.opening_balance) + summary.tunaiMasuk - summary.keluar)}
+                        Rp {formatRp(
+                          Number(currentShift.opening_balance) +
+                            shiftSummary.tunaiMasuk -
+                            shiftSummary.keluar
+                        )}
                       </span>
                     </div>
                   </div>
