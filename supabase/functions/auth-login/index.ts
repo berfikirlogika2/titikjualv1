@@ -23,6 +23,8 @@ const hashPassword = async (password: string) => {
 const hashIdentifier = async (identifier: string, secret: string) =>
   hashPassword(`${identifier.toLowerCase()}:${secret}`);
 
+const escapeLikePattern = (value: string) => value.replace(/[\\%_]/g, '\\$&');
+
 const resetRateLimit = async (admin, identifierHash: string) => {
   const { error } = await admin
     .from('legacy_login_rate_limits')
@@ -111,9 +113,9 @@ Deno.serve(async (request) => {
       .limit(2);
     const { data: profiles, error: profileError } = identifier.includes('@')
       ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)
-        ? await profileQuery.ilike('email', identifier)
+        ? await profileQuery.ilike('email', escapeLikePattern(identifier))
         : { data: [], error: null }
-      : await profileQuery.eq('username', identifier);
+      : await profileQuery.ilike('username', escapeLikePattern(identifier));
     if (profileError) throw profileError;
     if (!profiles || profiles.length !== 1) return genericLoginError();
 
@@ -200,6 +202,6 @@ Deno.serve(async (request) => {
     return jsonResponse(200, { session });
   } catch (error) {
     console.error('Auth login failed:', error);
-    return genericLoginError();
+    return jsonResponse(500, { error: 'Layanan login sedang mengalami gangguan. Silakan coba kembali.' });
   }
 });

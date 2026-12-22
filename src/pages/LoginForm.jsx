@@ -8,6 +8,21 @@ import {
   isTrialExpired,
 } from '../subscriptionAccess';
 
+const getFunctionResponseError = async (error) => {
+  const response = error?.context;
+  if (!response || typeof response.clone !== 'function') return null;
+
+  try {
+    const body = await response.clone().json();
+    if (typeof body?.error === 'string' && body.error.trim()) return body.error;
+    if (typeof body?.message === 'string' && body.message.trim()) return body.message;
+  } catch {
+    return null;
+  }
+
+  return null;
+};
+
 function LoginForm() {
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
@@ -21,6 +36,8 @@ function LoginForm() {
       body: { identifier, password: plainPassword },
     });
     if (error) {
+      const responseError = await getFunctionResponseError(error);
+      if (responseError) throw new Error(responseError);
       if (authError) throw authError;
       throw error;
     }
