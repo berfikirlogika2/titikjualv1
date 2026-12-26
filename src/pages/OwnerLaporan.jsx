@@ -82,7 +82,7 @@ const buildFullChartSlots = (now, granularity) => {
     for (let i = 9; i >= 0; i--) {
       const d = new Date(now.getFullYear() - i, 0, 1);
       const k = getBucketKeyByGranularity(d, 'Tahunan');
-      slots.push({ key: k, label: k, masuk: 0, keluar: 0 });
+      slots.push({ key: k, label: k, masuk: 0, keluar: 0, transaksiMasuk: 0, transaksiKeluar: 0 });
     }
     return slots;
   }
@@ -91,7 +91,7 @@ const buildFullChartSlots = (now, granularity) => {
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const k = getBucketKeyByGranularity(d, 'Bulanan');
-      slots.push({ key: k, label: k, masuk: 0, keluar: 0 });
+      slots.push({ key: k, label: k, masuk: 0, keluar: 0, transaksiMasuk: 0, transaksiKeluar: 0 });
     }
     return slots;
   }
@@ -99,7 +99,7 @@ const buildFullChartSlots = (now, granularity) => {
   for (let i = 29; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
     const k = getBucketKeyByGranularity(d, 'Harian');
-    slots.push({ key: k, label: k, masuk: 0, keluar: 0 });
+    slots.push({ key: k, label: k, masuk: 0, keluar: 0, transaksiMasuk: 0, transaksiKeluar: 0 });
   }
   return slots;
 };
@@ -160,6 +160,7 @@ export default function OwnerLaporan() {
     hpp: '0',
     komisiDibayar: '0',
     labaBersih: '0',
+    saldoKas: '0',
     marginPct: 0,
     bank: '0',
     cash: '0',
@@ -390,8 +391,10 @@ export default function OwnerLaporan() {
             if (isMasuk) {
               slots[slotIdx].masuk += amount;
               slots[slotIdx].keluar += hppProdukTx;
+              slots[slotIdx].transaksiMasuk += 1;
             } else if (isKeluar) {
               slots[slotIdx].keluar += keluarChartVal;
+              slots[slotIdx].transaksiKeluar += 1;
             }
           }
 
@@ -477,6 +480,7 @@ export default function OwnerLaporan() {
           hpp: totalHppProdukTerjual.toLocaleString('id-ID'),
           komisiDibayar: totalKomisiDibayar.toLocaleString('id-ID'),
           labaBersih: labaBersih.toLocaleString('id-ID'),
+          saldoKas: labaBersih.toLocaleString('id-ID'),
           marginPct,
           bank: totalBank.toLocaleString('id-ID'),
           cash: totalCash.toLocaleString('id-ID'),
@@ -524,6 +528,7 @@ export default function OwnerLaporan() {
     1,
     ...chartSeries.map((d) => Math.max(d.masuk || 0, d.keluar || 0))
   );
+  const labaBersihNegative = String(reportData.labaBersih).startsWith('-');
 
   const chartPeriodCaption =
     chartGranularity === 'Tahunan'
@@ -696,13 +701,33 @@ export default function OwnerLaporan() {
                 <span className="w-2.5 h-2.5 rounded-xs bg-rose-400 inline-block" /> HPP &amp; Pengeluaran Keluar
               </span>
             </div>
+            <div className="grid grid-cols-2 gap-2 text-[9px]">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-2.5 py-2">
+                <span className="block text-[#86899B] font-bold">TOTAL TRANSAKSI MASUK</span>
+                <strong className="text-[#01a684]">
+                  Rp {chartSeries.reduce((sum, pt) => sum + Number(pt.masuk || 0), 0).toLocaleString('id-ID')}
+                </strong>
+                <span className="ml-1 text-slate-500">
+                  • {chartSeries.reduce((sum, pt) => sum + Number(pt.transaksiMasuk || 0), 0)} transaksi
+                </span>
+              </div>
+              <div className="rounded-xl bg-rose-50 border border-rose-100 px-2.5 py-2">
+                <span className="block text-[#86899B] font-bold">TOTAL HPP &amp; PENGELUARAN</span>
+                <strong className="text-rose-600">
+                  Rp {chartSeries.reduce((sum, pt) => sum + Number(pt.keluar || 0), 0).toLocaleString('id-ID')}
+                </strong>
+                <span className="ml-1 text-slate-500">
+                  • {chartSeries.reduce((sum, pt) => sum + Number(pt.transaksiKeluar || 0), 0)} transaksi keluar
+                </span>
+              </div>
+            </div>
 
             {loading ? (
               <div className="h-36 flex items-center justify-center text-xs text-gray-400">
                 Memuat grafik...
               </div>
             ) : (
-              <div className="h-44 pt-3 flex items-end justify-between gap-1 overflow-x-auto px-0.5">
+              <div className="h-52 pt-3 flex items-end justify-between gap-1 overflow-x-auto px-0.5">
                 {chartSeries.map((pt, idx) => {
                   const masukPct =
                     pt.masuk > 0 ? Math.max(6, Math.round((pt.masuk / maxChartValue) * 100)) : 0;
@@ -718,18 +743,29 @@ export default function OwnerLaporan() {
                       className="flex-1 min-w-[10px] flex flex-col items-center gap-1 h-full justify-end group"
                       title={`${pt.label} • Masuk: Rp ${Number(pt.masuk || 0).toLocaleString(
                         'id-ID'
-                      )} • HPP & Keluar: Rp ${Number(pt.keluar || 0).toLocaleString('id-ID')}`}
+                      )} (${pt.transaksiMasuk || 0} transaksi) • HPP & Keluar: Rp ${Number(pt.keluar || 0).toLocaleString(
+                        'id-ID'
+                      )} (${pt.transaksiKeluar || 0} transaksi)`}
                     >
-                      <div className="w-full h-28 flex items-end justify-center gap-[2px] border-b border-slate-100">
+                      <span className="text-[7px] leading-tight font-black text-emerald-700 text-center whitespace-nowrap">
+                        {pt.masuk > 0 ? `Rp ${Math.round(pt.masuk / 1000)}k` : '-'}
+                      </span>
+                      <div className="w-full h-28 flex items-end justify-center gap-[2px] border-b border-slate-100 bg-[linear-gradient(to_top,transparent_24%,#eef1f4_25%,transparent_26%,transparent_49%,#eef1f4_50%,transparent_51%,transparent_74%,#eef1f4_75%,transparent_76%)]">
                         <div
                           style={{ height: `${masukPct}%` }}
-                          className="w-1.5 sm:w-2 rounded-t-xs bg-[#01A684] transition-all duration-300"
+                          className="w-2 sm:w-3 rounded-t-sm bg-[#01A684] transition-all duration-300"
                         />
                         <div
                           style={{ height: `${keluarPct}%` }}
-                          className="w-1.5 sm:w-2 rounded-t-xs bg-rose-400 transition-all duration-300"
+                          className="w-2 sm:w-3 rounded-t-sm bg-rose-400 transition-all duration-300"
                         />
                       </div>
+                      <span className="text-[7px] leading-tight font-bold text-rose-500 text-center whitespace-nowrap">
+                        {pt.keluar > 0 ? `Rp ${Math.round(pt.keluar / 1000)}k` : '-'}
+                      </span>
+                      <span className="text-[7px] leading-tight font-semibold text-slate-400 whitespace-nowrap">
+                        {(pt.transaksiMasuk || 0)} masuk · {(pt.transaksiKeluar || 0)} keluar
+                      </span>
                       <span className="text-[8px] font-bold text-gray-500 whitespace-nowrap h-3 flex items-center justify-center">
                         {showLabel ? pt.label : '·'}
                       </span>
@@ -784,7 +820,20 @@ export default function OwnerLaporan() {
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-3 lg:gap-5 w-full">
-          <div className="grid grid-cols-2 gap-2.5 lg:gap-3">
+          <div className="grid grid-cols-3 gap-2.5 lg:gap-3">
+            <div className="bg-[#181b2b] text-white rounded-2xl border border-[#181b2b] p-3.5 shadow-2xs">
+              <div className="flex items-center gap-2 mb-1">
+                <div className="w-5 h-5 rounded-lg bg-emerald-400/20 text-emerald-300 flex items-center justify-center">
+                  <Wallet size={12} />
+                </div>
+                <p className="text-[9px] lg:text-[10px] font-extrabold text-slate-300 uppercase tracking-wider">
+                  Saldo Kas Bersih
+                </p>
+              </div>
+              <p className={`text-xs lg:text-sm font-black tabular-nums ${labaBersihNegative ? 'text-rose-300' : 'text-emerald-300'}`}>
+                {loading ? '...' : `${reportData.labaBersih.startsWith('-') ? '-' : ''} Rp ${reportData.saldoKas.replace('-', '')}`}
+              </p>
+            </div>
             <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-white/90 p-3.5 shadow-2xs">
               <div className="flex items-center gap-2 mb-1">
                 <div className="w-5 h-5 rounded-lg bg-emerald-100 text-[#01a684] flex items-center justify-center">

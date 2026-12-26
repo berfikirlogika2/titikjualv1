@@ -316,6 +316,7 @@ export default function OwnerDashboard() {
         supabase.from('ingredients').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
         supabase.from('discounts').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
         supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('owner_id', currentOwnerId),
+        supabase.from('products').select('*').eq('owner_id', currentOwnerId),
       ]);
       const queryError = dashboardResults.find((result) => result.error)?.error;
       if (queryError) throw queryError;
@@ -330,6 +331,7 @@ export default function OwnerDashboard() {
         { count: bahanCount },
         { count: diskonCount },
         { count: stafCount },
+        { data: productData },
       ] = dashboardResults;
 
       let totalOmzet = 0;
@@ -340,6 +342,40 @@ export default function OwnerDashboard() {
       let opsDariTx = 0;
       let lainnyaDariTx = 0;
       let countTrx = 0;
+      let totalHppProdukTerjual = 0;
+
+      const productHppByName = new Map();
+      (productData || []).forEach((product) => {
+        const hpp = Number(product?.hpp ?? product?.modal ?? 0) || 0;
+        const name = String(product?.nama || product?.name || '').trim().toLowerCase();
+        if (name && hpp > 0) productHppByName.set(name, hpp);
+      });
+
+      const calcSoldItemsHpp = (transaction) => {
+        const text = String(transaction?.notes || transaction?.description || transaction?.keterangan || '').trim();
+        if (!text) return 0;
+        const segment = text.includes('|') ? text.split('|').slice(1).join('|') : text;
+        let hpp = 0;
+        const regex = /(\d+)\s*[xX]\s*([^,;\n]+)/g;
+        let match;
+        while ((match = regex.exec(segment)) !== null) {
+          const qty = Number(match[1]) || 1;
+          const name = String(match[2] || '').trim().toLowerCase();
+          if (!name) continue;
+          const exactHpp = productHppByName.get(name);
+          if (exactHpp !== undefined) {
+            hpp += exactHpp * qty;
+            continue;
+          }
+          for (const [productName, productHpp] of productHppByName.entries()) {
+            if (name.includes(productName) || productName.includes(name)) {
+              hpp += productHpp * qty;
+              break;
+            }
+          }
+        }
+        return hpp;
+      };
 
       (txs || []).forEach((curr) => {
         const amount = Number(curr.total_pay ?? 0);
@@ -347,6 +383,7 @@ export default function OwnerDashboard() {
 
         if (isIncomeTransaction(curr)) {
           totalOmzet += amount;
+          totalHppProdukTerjual += calcSoldItemsHpp(curr);
           countTrx++;
         } else if (isExpenseTransaction(curr)) {
           totalKeluarDariTx += amount;
@@ -439,7 +476,7 @@ export default function OwnerDashboard() {
         pengeluaran: effectiveKeluar,
         komisiTerbayar: totalKomisiTerbayar,
         gajiTerbayar: gajiDariTx,
-        saldo: totalOmzet - effectiveKeluar,
+        saldo: totalOmzet - totalHppProdukTerjual - effectiveKeluar,
         totalProduk: prodCount || 0,
         totalBahan: bahanCount || 0,
         totalDiskon: diskonCount || 0,
@@ -794,14 +831,18 @@ export default function OwnerDashboard() {
             <div className="relative z-10 w-full flex justify-between items-start">
               <div>
                 <span className="text-[9px] lg:text-[10px] font-bold text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
-                  <Wallet size={12} className="text-[#01a684]" /> SALDO KAS BERSIH (NET BALANCE)
+                  <Wallet size={12} className="text-[#01a684]" /> SALDO KAS BERSIH • SESUAI LABA BERSIH
                 </span>
                 <div className="flex items-baseline gap-2 mt-1">
                   <h3 className="text-xl lg:text-2xl font-black tabular-nums tracking-tight">
                     {loading ? '...' : `Rp ${formatRp(dashboardData.saldo)}`}
                   </h3>
-                  <span className="text-[9px] font-bold text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30">
-                    Aman
+                  <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                    dashboardData.saldo >= 0
+                      ? 'text-emerald-300 bg-emerald-500/20 border-emerald-400/30'
+                      : 'text-rose-300 bg-rose-500/20 border-rose-400/30'
+                  }`}>
+                    {dashboardData.saldo >= 0 ? 'Aman' : 'Defisit'}
                   </span>
                 </div>
               </div>
